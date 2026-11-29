@@ -1,4 +1,8 @@
 <?php
+// app/Controllers/ProductController.php
+// Controller điều phối Thực đơn bán hàng, Tồn kho theo chi nhánh, Combo, Công thức BOM,
+// Dynamic Modifiers, Đồng bộ Best Seller & Kho nguyên liệu Lô FEFO đa chi nhánh
+
 require_once APP_PATH . '/Models/ProductModel.php';
 require_once APP_PATH . '/Models/IngredientModel.php';
 
@@ -11,41 +15,89 @@ class ProductController extends Controller {
         $this->ingredientModel = $this->model('IngredientModel');
     }
 
-    private function getCurrentUserName() {
-        if (!empty($_SESSION['user']['fullname'])) return $_SESSION['user']['fullname'];
-        if (!empty($_SESSION['fullname'])) return $_SESSION['fullname'];
-        return 'Quản Trị Viên';
+    /**
+     * Lấy vai trò người dùng hiện tại ('admin', 'manager', 'cashier')
+     */
+    protected function getCurrentRole() {
+        return strtolower($_SESSION['user']['role'] ?? 'cashier');
     }
 
+    /**
+     * Lấy ID chi nhánh đang thao tác (Manager khóa theo chi nhánh được giao, Admin lấy theo Header)
+     */
+    protected function getActiveBranchId() {
+        $role = $this->getCurrentRole();
+        $userBranch = (int)($_SESSION['user']['branch_id'] ?? 1);
+        if ($role !== 'admin') {
+            return max(1, $userBranch);
+        }
+        return (int)($_SESSION['current_branch_id'] ?? $userBranch);
+    }
+
+    protected function getCurrentUserName() {
+        return $_SESSION['user']['fullname'] ?? ($_SESSION['fullname'] ?? 'Quản Trị Viên');
+    }
+
+    /**
+     * Chốt chặn chỉ cho phép Admin thực hiện các thao tác thay đổi thực đơn gốc / BOM toàn chuỗi
+     */
+    private function requireAdminOnly($isAjax = false) {
+        if ($this->getCurrentRole() !== 'admin') {
+            if ($isAjax) {
+                header('Content-Type: application/json');
+                http_response_code(403);
+                echo json_encode(['success' => false, 'message' => 'Chỉ Quản trị viên chuỗi (Admin) mới có quyền thay đổi thực đơn gốc & định mức BOM!']);
+                exit;
+            }
+            $_SESSION['error'] = 'Chỉ Quản trị viên chuỗi (Admin) mới có quyền thêm/sửa/xóa thực đơn gốc!';
+            header("Location: " . BASE_URL . "/product");
+            exit;
+        }
+    }
+
+    /**
+     * Trang chính Quản lý Sản phẩm & Kho nguyên liệu đa chi nhánh
+     */
     public function index() {
-        $products = $this->productModel->getAllProducts();
-        $ingredients = $this->ingredientModel->getAllIngredients();
-        
+        $role     = $this->getCurrentRole();
+        $branchId = $this->getActiveBranchId();
+
+        // Truyền đúng $branchId để lấy tồn kho & trạng thái phục vụ riêng từng chi nhánh
+        $products    = $this->productModel->getAllProducts($branchId);
+        $ingredients = $this->ingredientModel->getAllIngredients($branchId);
+
         $categoryModel = $this->model('CategoryModel');
         $ingredientCategories = $categoryModel ? $categoryModel->getIngredientCategories(true) : [];
-      
+
         $lowStockCount = 0;
         foreach ($ingredients as $ing) {
-            if ($ing->stock_quantity <= $ing->min_stock) {
+            $item = (array)$ing;
+            $qty = (float)($item['stock_quantity'] ?? 0);
+            $min = (float)($item['min_stock'] ?? 0);
+            if ($qty <= $min) {
                 $lowStockCount++;
             }
         }
         $recipeCounts = $this->productModel->getRecipeCountsByProduct();
         $activeTab = $_GET['tab'] ?? 'products';
-        
+
         $this->view('products/index', [
             'products'             => $products,
             'ingredients'          => $ingredients,
             'ingredientCategories' => $ingredientCategories,
             'lowStockCount'        => $lowStockCount,
             'recipeCounts'         => $recipeCounts,
-            'activeTab'            => $activeTab
+            'activeTab'            => $activeTab,
+            'isAdmin'              => ($role === 'admin'),
+            'activeBranchId'       => $branchId
         ]);
     }
 
-    // ==================== QUẢN LÝ NGUYÊN LIỆU ====================
+    // ==================== QUẢN LÝ NGUYÊN LIỆU & KHO LÔ FEFO ====================
 
     public function storeIngredient() {
+        $this->requireAdminOnly(false);
+
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $code            = trim($_POST['ingredient_code'] ?? '');
             $name            = trim($_POST['ingredient_name'] ?? '');
@@ -82,6 +134,13 @@ class ProductController extends Controller {
             }
 
             $baseStockQuantity = $purchase_unit ? ($input_stock * $conversion_rate) : $input_stock;
+            $targetBranch = $this->getActiveBranchId();
+
+            if ($baseStockQuantity > 0 && $targetBranch <= 0) {
+                $_SESSION['error'] = "Vui lòng chọn một chi nhánh cụ thể trên thanh Header nếu có nhập tồn đầu kỳ!";
+                header("Location: " . BASE_URL . "/product?tab=ingredients");
+                exit;
+            }
 
             $data = [
                 'category_id'         => $category_id,
@@ -96,7 +155,8 @@ class ProductController extends Controller {
                 'nearest_expiry_date' => !empty($expiry_date) ? $expiry_date : null
             ];
 
-            if ($this->ingredientModel->create($data, $this->getCurrentUserName())) {
+            if ($this->ingredientModel->create($data, max(1, $targetBranch), $this->getCurrentUserName())) {
+                AuditLogger::log('INVENTORY', 'CREATE_INGREDIENT', "Tạo danh mục nguyên liệu mới: {$name} ({$code})", $code, 'normal', null, max(1, $targetBranch));
                 $_SESSION['success'] = "Đã thêm nguyên liệu '{$name}' vào kho!";
             } else {
                 $_SESSION['error'] = "Lỗi khi lưu nguyên liệu!";
@@ -106,8 +166,18 @@ class ProductController extends Controller {
         }
     }
 
+    /**
+     * Nhập hàng vào kho chi nhánh -> Tạo Lô FEFO mới & ghi Audit Log
+     */
     public function importIngredient() {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $targetBranch = $this->getActiveBranchId();
+            if ($targetBranch <= 0) {
+                $_SESSION['error'] = "Vui lòng chọn một chi nhánh cụ thể trên thanh Header trước khi nhập lô kho!";
+                header("Location: " . BASE_URL . "/product?tab=ingredients");
+                exit;
+            }
+
             $id           = (int)($_POST['id'] ?? 0);
             $add_quantity = (float)($_POST['add_quantity'] ?? 0);
             $import_mode  = trim($_POST['import_unit_mode'] ?? 'base');
@@ -121,11 +191,16 @@ class ProductController extends Controller {
                 exit;
             }
 
-            $ing = $this->ingredientModel->getById($id);
+            $ing = $this->ingredientModel->getById($id, $targetBranch);
             if (!$ing) {
                 $_SESSION['error'] = "Không tìm thấy nguyên liệu!";
                 header("Location: " . BASE_URL . "/product?tab=ingredients");
                 exit;
+            }
+
+            // Chỉ Admin mới được đổi giá vốn chuẩn toàn chuỗi; Manager nhập kho giữ nguyên giá vốn chuẩn
+            if ($this->getCurrentRole() !== 'admin') {
+                $cost_price = null;
             }
 
             $convRate = (float)($ing->conversion_rate ?? 1);
@@ -144,9 +219,13 @@ class ProductController extends Controller {
                 }
             }
 
-            if ($this->ingredientModel->importStock($id, $addBaseQty, $cost_price, $expiry_date, $logNote, $this->getCurrentUserName())) {
-                $this->productModel->syncProductCostsByIngredient($id);
-                $_SESSION['success'] = "Nhập kho thành công ({$unitLabel})!";
+            $batchCode = $this->ingredientModel->importStock($targetBranch, $id, $addBaseQty, $cost_price, $expiry_date, $logNote, $this->getCurrentUserName());
+            if ($batchCode) {
+                if ($cost_price !== null) {
+                    $this->productModel->syncProductCostsByIngredient($id);
+                }
+                AuditLogger::log('INVENTORY', 'IMPORT_BATCH', "Nhập kho {$ing->ingredient_name} ({$unitLabel}) - Mã lô {$batchCode}", $batchCode, 'normal', ['expiry' => $expiry_date], $targetBranch);
+                $_SESSION['success'] = "Nhập kho thành công ({$unitLabel}) — Đã tạo lô {$batchCode}!";
             } else {
                 $_SESSION['error'] = "Không thể cập nhật nhập kho!";
             }
@@ -155,8 +234,95 @@ class ProductController extends Controller {
         }
     }
 
+    /**
+     * API lấy danh sách các lô nhập theo thứ tự FEFO của 1 nguyên liệu
+     */
+    public function getIngredientBatches() {
+        header('Content-Type: application/json');
+        $id       = (int)($_GET['id'] ?? 0);
+        $branchId = $this->getActiveBranchId();
+        if ($id <= 0) {
+            echo json_encode(['success' => false, 'batches' => []]);
+            exit;
+        }
+        $batches = $this->ingredientModel->getBatchesByIngredient($branchId, $id);
+        echo json_encode(['success' => true, 'batches' => $batches]);
+        exit;
+    }
+
+    /**
+     * API Xuất hủy lô nguyên liệu hết hạn / hư hỏng + Ghi nhận Audit Log cảnh báo
+     */
+    public function disposeBatch() {
+        header('Content-Type: application/json');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            echo json_encode(['success' => false, 'message' => 'Invalid method']);
+            exit;
+        }
+
+        $branchId = $this->getActiveBranchId();
+        if ($branchId <= 0) {
+            echo json_encode(['success' => false, 'message' => 'Vui lòng chọn một chi nhánh cụ thể trên thanh Header trước khi xuất hủy lô hàng!']);
+            exit;
+        }
+
+        $batchId = (int)($_POST['batch_id'] ?? 0);
+        $reason  = trim($_POST['reason'] ?? 'Hết hạn sử dụng');
+        if ($batchId <= 0) {
+            echo json_encode(['success' => false, 'message' => 'Mã lô không hợp lệ!']);
+            exit;
+        }
+
+        $res = $this->ingredientModel->disposeBatch($batchId, $reason, $this->getCurrentUserName());
+        if ($res['success']) {
+            $summary = "Xuất hủy lô {$res['batch_code']} ({$res['ingredient_name']}: {$res['disposed_qty']} {$res['unit']}, thiệt hại ~" . number_format($res['loss_value']) . "đ)";
+            AuditLogger::log('INVENTORY', 'DISPOSE_EXPIRED_BATCH', $summary, $res['batch_code'], 'warning', ['reason' => $reason, 'loss_vnd' => $res['loss_value']], $branchId);
+            echo json_encode(['success' => true, 'message' => "Đã xuất hủy thành công lô {$res['batch_code']} & ghi nhận nhật ký!"]);
+        } else {
+            echo json_encode($res);
+        }
+        exit;
+    }
+    /**
+     * API cập nhật lại Hạn sử dụng (HSD) của từng lô FEFO
+     */
+    public function updateBatchExpiry() {
+        header('Content-Type: application/json');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            echo json_encode(['success' => false, 'message' => 'Invalid method']);
+            exit;
+        }
+
+        $batchId    = (int)($_POST['batch_id'] ?? 0);
+        $expiryDate = trim($_POST['expiry_date'] ?? '');
+        if ($batchId <= 0) {
+            echo json_encode(['success' => false, 'message' => 'Mã lô không hợp lệ!']);
+            exit;
+        }
+
+        $res = $this->ingredientModel->updateBatchExpiry($batchId, $expiryDate, $this->getCurrentUserName());
+        if (!empty($res['success'])) {
+            $expLabel = !empty($res['expiry_date']) ? date('d/m/Y', strtotime($res['expiry_date'])) : 'Không giới hạn';
+            AuditLogger::log('INVENTORY', 'UPDATE_BATCH_EXPIRY', "Cập nhật HSD lô {$res['batch_code']} ({$res['ingredient_name']}) thành {$expLabel}", $res['batch_code'], 'normal', null, $this->getActiveBranchId());
+            echo json_encode(['success' => true, 'message' => "Đã cập nhật HSD lô {$res['batch_code']} thành {$expLabel}!"]);
+        } else {
+            echo json_encode($res);
+        }
+        exit;
+    }
+
+    /**
+     * Kiểm kê tồn kho thực tế tại chi nhánh
+     */
     public function auditIngredient() {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $targetBranch = $this->getActiveBranchId();
+            if ($targetBranch <= 0) {
+                $_SESSION['error'] = "Vui lòng chọn một chi nhánh cụ thể trên thanh Header trước khi kiểm kê kho!";
+                header("Location: " . BASE_URL . "/product?tab=ingredients");
+                exit;
+            }
+
             $id              = (int)($_POST['id'] ?? 0);
             $actual_quantity = (float)($_POST['actual_quantity'] ?? 0);
             $audit_reason    = trim($_POST['audit_reason'] ?? '');
@@ -167,7 +333,15 @@ class ProductController extends Controller {
                 exit;
             }
 
-            if ($this->ingredientModel->auditStock($id, $actual_quantity, $audit_reason, $this->getCurrentUserName())) {
+            $ing = $this->ingredientModel->getById($id, $targetBranch);
+            $res = $this->ingredientModel->auditStock($targetBranch, $id, $actual_quantity, $audit_reason, $this->getCurrentUserName());
+            if ($res) {
+                $diff = (float)($res['diff'] ?? 0);
+                if ($diff != 0 && $ing) {
+                    $severity = ($diff < 0) ? 'warning' : 'normal';
+                    $summary  = "Kiểm kê {$ing->ingredient_name}: chênh lệch " . ($diff > 0 ? "+{$diff}" : $diff) . " {$ing->unit}" . ($audit_reason ? " ({$audit_reason})" : "");
+                    AuditLogger::log('INVENTORY', 'STOCK_AUDIT_DIFF', $summary, $ing->ingredient_code, $severity, $res, $targetBranch);
+                }
                 $_SESSION['success'] = "Đã cập nhật số liệu kiểm kê & lưu vào Thẻ kho!";
             } else {
                 $_SESSION['error'] = "Lỗi khi cập nhật kiểm kê!";
@@ -179,17 +353,20 @@ class ProductController extends Controller {
 
     public function getIngredientLogs() {
         header('Content-Type: application/json');
-        $id = (int)($_GET['id'] ?? 0);
+        $id       = (int)($_GET['id'] ?? 0);
+        $branchId = $this->getActiveBranchId();
         if ($id <= 0) {
             echo json_encode(['success' => false, 'logs' => []]);
             exit;
         }
-        $logs = $this->ingredientModel->getLogsByIngredient($id, 50);
+        $logs = $this->ingredientModel->getLogsByIngredient($id, $branchId, 50);
         echo json_encode(['success' => true, 'logs' => $logs]);
         exit;
     }
 
     public function updateIngredient() {
+        $this->requireAdminOnly(false);
+
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $id              = (int)($_POST['id'] ?? 0);
             $code            = trim($_POST['ingredient_code'] ?? '');
@@ -233,6 +410,7 @@ class ProductController extends Controller {
 
             if ($this->ingredientModel->update($id, $data)) {
                 $this->productModel->syncProductCostsByIngredient($id);
+                AuditLogger::log('INVENTORY', 'UPDATE_INGREDIENT', "Cập nhật danh mục nguyên liệu: {$name} ({$code})", $code, 'normal');
                 $_SESSION['success'] = "Cập nhật nguyên liệu thành công!";
             } else {
                 $_SESSION['error'] = "Cập nhật nguyên liệu thất bại!";
@@ -243,8 +421,12 @@ class ProductController extends Controller {
     }
 
     public function deleteIngredient() {
+        $this->requireAdminOnly(false);
+
         $id = (int)($_GET['id'] ?? 0);
+        $ing = $this->ingredientModel->getById($id, 1);
         if ($id > 0 && $this->ingredientModel->delete($id)) {
+            AuditLogger::log('INVENTORY', 'DELETE_INGREDIENT', "Xóa nguyên liệu khỏi hệ thống: " . ($ing->ingredient_name ?? "ID #{$id}"), $ing->ingredient_code ?? null, 'warning');
             $_SESSION['success'] = "Đã xóa nguyên liệu khỏi kho!";
         } else {
             $_SESSION['error'] = "Không thể xóa nguyên liệu này!";
@@ -261,8 +443,7 @@ class ProductController extends Controller {
             echo json_encode(['exists' => false]);
             exit;
         }
-        $exists = $this->ingredientModel->checkCodeExists($code, $excludeId);
-        echo json_encode(['exists' => $exists]);
+        echo json_encode(['exists' => $this->ingredientModel->checkCodeExists($code, $excludeId)]);
         exit;
     }
 
@@ -274,43 +455,131 @@ class ProductController extends Controller {
             echo json_encode(['exists' => false]);
             exit;
         }
-        $exists = $this->ingredientModel->checkNameExists($name, $excludeId);
-        echo json_encode(['exists' => $exists]);
+        echo json_encode(['exists' => $this->ingredientModel->checkNameExists($name, $excludeId)]);
         exit;
     }
 
-    // ==================== QUẢN LÝ SẢN PHẨM BÁN ====================
+    // ==================== QUẢN LÝ SẢN PHẨM BÁN, TỒN CHI NHÁNH, COMBO & MODIFIERS ====================
+
+    /**
+     * API bật/tắt trạng thái "Tạm hết món" tại chi nhánh (Manager & Admin đều dùng được)
+     */
+    public function toggleBranchStatus() {
+        header('Content-Type: application/json');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            echo json_encode(['success' => false, 'message' => 'Invalid method']);
+            exit;
+        }
+
+        $productId   = (int)($_POST['product_id'] ?? 0);
+        $isAvailable = (int)($_POST['is_available'] ?? 1);
+        $branchId    = $this->getActiveBranchId();
+
+        if ($branchId <= 0) {
+            echo json_encode(['success' => false, 'message' => 'Vui lòng chọn một chi nhánh cụ thể trên thanh Header để bật/tắt trạng thái món!']);
+            exit;
+        }
+
+        $product = $this->productModel->getProductById($productId, $branchId);
+        if (!$product) {
+            echo json_encode(['success' => false, 'message' => 'Không tìm thấy sản phẩm!']);
+            exit;
+        }
+
+        if ($this->productModel->toggleBranchAvailability($branchId, $productId, $isAvailable)) {
+            $stateText = $isAvailable ? 'Mở bán lại' : 'Báo tạm hết món';
+            AuditLogger::log('PRODUCT', 'TOGGLE_BRANCH_STOCK', "{$stateText} tại chi nhánh: {$product->product_name}", $product->product_code, 'normal', null, $branchId);
+            echo json_encode(['success' => true, 'message' => "Đã cập nhật trạng thái: {$stateText}!"]);
+        } else {
+            echo json_encode(['success' => false, 'message' => 'Lỗi cập nhật trạng thái món!']);
+        }
+        exit;
+    }
+
+    /**
+     * API chỉnh nhanh tồn kho sản phẩm bán sẵn (manage_stock = 1) riêng cho chi nhánh đang chọn
+     */
+    public function updateBranchProductStock() {
+        header('Content-Type: application/json');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            echo json_encode(['success' => false, 'message' => 'Invalid method']);
+            exit;
+        }
+
+        $branchId  = $this->getActiveBranchId();
+        $productId = (int)($_POST['product_id'] ?? 0);
+        $stockQty  = max(0, (int)($_POST['stock_quantity'] ?? 0));
+
+        if ($branchId <= 0) {
+            echo json_encode(['success' => false, 'message' => 'Vui lòng chọn một chi nhánh cụ thể trên thanh Header trước khi cập nhật tồn kho món!']);
+            exit;
+        }
+
+        $product = $this->productModel->getProductById($productId, $branchId);
+        if (!$product || (int)$product->manage_stock !== 1) {
+            echo json_encode(['success' => false, 'message' => 'Sản phẩm không hợp lệ hoặc không quản lý tồn kho trực tiếp!']);
+            exit;
+        }
+
+        if ($this->productModel->setBranchStock($branchId, $productId, $stockQty)) {
+            AuditLogger::log('PRODUCT', 'UPDATE_BRANCH_STOCK', "Cập nhật tồn kho chi nhánh món {$product->product_name}: {$stockQty}", $product->product_code, 'normal', null, $branchId);
+            echo json_encode(['success' => true, 'message' => "Đã cập nhật tồn kho tại chi nhánh thành {$stockQty}!"]);
+        } else {
+            echo json_encode(['success' => false, 'message' => 'Lỗi cập nhật tồn kho chi nhánh!']);
+        }
+        exit;
+    }
+
+    /**
+     * API đồng bộ danh mục Best Seller theo số liệu bán thực tế 30 ngày
+     */
+    public function syncBestSeller() {
+        $this->requireAdminOnly(true);
+        header('Content-Type: application/json');
+        $res = $this->productModel->syncBestSellerCategory();
+        if (!empty($res['success'])) {
+            AuditLogger::log('PRODUCT', 'SYNC_BEST_SELLER', $res['message'], null, 'normal');
+        }
+        echo json_encode($res);
+        exit;
+    }
 
     public function create() {
+        $this->requireAdminOnly(false);
+
         $categoryModel = $this->model('CategoryModel');
-        $categories = $categoryModel ? $categoryModel->getProductCategories(true) : [];
-        $ingredients = $this->ingredientModel->getAllIngredients();
+        $categories  = $categoryModel ? $categoryModel->getProductCategories(true) : [];
+        $ingredients = $this->ingredientModel->getAllIngredients(1);
+        $allProducts = $this->productModel->getAllProducts(1);
 
         $this->view('products/create', [
             'categories'  => $categories,
-            'ingredients' => $ingredients
+            'ingredients' => $ingredients,
+            'allProducts' => $allProducts
         ]);
     }
 
     public function store() {
+        $this->requireAdminOnly(false);
+
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $product_code   = trim($_POST['product_code'] ?? '');
             $product_name   = trim($_POST['product_name'] ?? '');
             $category_id    = $_POST['category_id'] ?? null;
             $price          = (float)($_POST['price'] ?? 0);
             $cost_price     = (float)($_POST['cost_price'] ?? 0);
-            $manage_stock   = isset($_POST['manage_stock']) ? 1 : 0;
+            $is_combo       = isset($_POST['is_combo']) && (int)$_POST['is_combo'] === 1 ? 1 : 0;
+            $manage_stock   = (!$is_combo && isset($_POST['manage_stock'])) ? 1 : 0;
             $stock_quantity = $manage_stock ? (int)($_POST['stock_quantity'] ?? 0) : 0;
             $min_stock      = $manage_stock ? max(0, (int)($_POST['min_stock'] ?? 5)) : 5;
             $expiry_date    = ($manage_stock && !empty($_POST['expiry_date'])) ? trim($_POST['expiry_date']) : null;
             $status         = (int)($_POST['status'] ?? 1);
             $recipe_json    = $_POST['recipe_items_json'] ?? '[]';
+            $combo_json     = $_POST['combo_items_json'] ?? '[]';
 
-            // Nhóm tùy chọn POS (Modifiers: size, sugar, ice, topping)
-            $allowedMods    = ['size', 'sugar', 'ice', 'topping'];
-            $postedMods     = isset($_POST['modifiers']) && is_array($_POST['modifiers']) ? $_POST['modifiers'] : [];
-            $cleanMods      = array_values(array_intersect($allowedMods, $postedMods));
-            $modifiers_cfg  = implode(',', $cleanMods);
+            // Chuẩn hóa cấu hình Dynamic Modifiers (Radio, Checkbox, Stepper, Min/Max & BOM option)
+            $rawModifiersCfg = $_POST['modifiers_config'] ?? '';
+            $modifiers_cfg   = $is_combo ? '' : $this->productModel->sanitizeModifiersJson($rawModifiersCfg);
 
             $maxLimit = 100000000;
 
@@ -326,34 +595,31 @@ class ProductController extends Controller {
                 exit;
             }
 
-            if ($cost_price < 0 || $cost_price > $maxLimit) {
-                $_SESSION['error'] = "Giá Cost phải từ 0 đến 100,000,000 đ!";
-                header("Location: " . BASE_URL . "/product/create");
-                exit;
-            }
-
-            if ($manage_stock && ($stock_quantity < 0 || $stock_quantity > 1000000)) {
-                $_SESSION['error'] = "Số lượng tồn kho không hợp lệ (từ 0 đến 1,000,000)!";
-                header("Location: " . BASE_URL . "/product/create");
-                exit;
-            }
-
-            if ($cost_price >= $price) {
-                $_SESSION['error'] = "Giá bán phải lớn hơn giá cost!";
+            if ($cost_price < 0 || $cost_price > $maxLimit || $cost_price >= $price) {
+                $_SESSION['error'] = "Giá bán phải lớn hơn Giá Cost và nằm trong khoảng hợp lệ!";
                 header("Location: " . BASE_URL . "/product/create");
                 exit;
             }
 
             if ($this->productModel->checkCodeExists($product_code)) {
-                $_SESSION['error'] = "Mã SKU '{$product_code}' đã tồn tại trong hệ thống! Vui lòng nhập mã khác.";
+                $_SESSION['error'] = "Mã SKU '{$product_code}' đã tồn tại trong hệ thống!";
                 header("Location: " . BASE_URL . "/product/create");
                 exit;
             }
 
             if ($this->productModel->checkNameExists($product_name)) {
-                $_SESSION['error'] = "Sản phẩm tên '{$product_name}' đã tồn tại trong hệ thống! Vui lòng nhập tên khác.";
+                $_SESSION['error'] = "Sản phẩm tên '{$product_name}' đã tồn tại trong hệ thống!";
                 header("Location: " . BASE_URL . "/product/create");
                 exit;
+            }
+
+            if ($is_combo === 1) {
+                $comboItems = json_decode($combo_json, true);
+                if (!is_array($comboItems) || count($comboItems) < 2) {
+                    $_SESSION['error'] = "Sản phẩm Combo phải bao gồm ít nhất 2 món thành phần!";
+                    header("Location: " . BASE_URL . "/product/create");
+                    exit;
+                }
             }
 
             $imageName = 'default.jpg';
@@ -364,8 +630,7 @@ class ProductController extends Controller {
                 }
                 $fileExtension = pathinfo($_FILES['image']['name'], PATHINFO_EXTENSION);
                 $imageName = time() . '_' . uniqid() . '.' . $fileExtension;
-                $targetFilePath = $uploadDir . $imageName;
-                move_uploaded_file($_FILES['image']['tmp_name'], $targetFilePath);
+                move_uploaded_file($_FILES['image']['tmp_name'], $uploadDir . $imageName);
             }
 
             $data = [
@@ -378,20 +643,27 @@ class ProductController extends Controller {
                 ':min_stock'        => $min_stock,
                 ':expiry_date'      => $expiry_date,
                 ':manage_stock'     => $manage_stock,
+                ':is_combo'         => $is_combo,
                 ':modifiers_config' => $modifiers_cfg,
                 ':image'            => $imageName,
                 ':status'           => $status
             ];
 
-            $newProductId = $this->productModel->insertProduct($data);
+            $activeBranch = $this->getActiveBranchId();
+            $newProductId = $this->productModel->insertProduct($data, $activeBranch > 0 ? $activeBranch : 1);
             if ($newProductId) {
-                if ($manage_stock === 0) {
+                if ($is_combo === 1) {
+                    $comboItems = json_decode($combo_json, true);
+                    $this->productModel->saveComboItems($newProductId, $comboItems, true);
+                } elseif ($manage_stock === 0) {
                     $recipeItems = json_decode($recipe_json, true);
                     if (is_array($recipeItems) && !empty($recipeItems)) {
                         $this->productModel->saveProductRecipes($newProductId, $recipeItems, true);
                     }
                 }
-                $_SESSION['success'] = "Thêm sản phẩm mới thành công!";
+                $typeLabel = $is_combo ? 'Combo ưu đãi' : 'sản phẩm';
+                AuditLogger::log('PRODUCT', 'CREATE_PRODUCT', "Thêm {$typeLabel} mới: {$product_name} ({$product_code}) - Giá " . number_format($price) . "đ", $product_code, 'normal');
+                $_SESSION['success'] = "Thêm {$typeLabel} mới thành công!";
                 header("Location: " . BASE_URL . "/product");
                 exit;
             } else {
@@ -403,19 +675,27 @@ class ProductController extends Controller {
     }
 
     public function edit() {
-        $id = $_GET['id'] ?? 0;
-        $product = $this->productModel->getProductById($id);
+        $this->requireAdminOnly(false);
+
+        $id = (int)($_GET['id'] ?? 0);
+        $branchId = $this->getActiveBranchId();
+        $product = $this->productModel->getProductById($id, $branchId);
         $categoryModel = $this->model('CategoryModel');
-        $categories = $categoryModel ? $categoryModel->getProductCategories() : [];
-        $ingredients = $this->ingredientModel->getAllIngredients();
-        $recipes = $product ? $this->productModel->getProductRecipes($product->id) : [];
+        $categories  = $categoryModel ? $categoryModel->getProductCategories() : [];
+        $ingredients = $this->ingredientModel->getAllIngredients(1);
+        $recipes     = $product ? $this->productModel->getProductRecipes($product->id) : [];
+        $comboItems  = $product ? $this->productModel->getComboItems($product->id) : [];
+        $allProducts = $this->productModel->getAllProducts(1);
 
         if ($product) {
             $this->view('products/edit', [
-                'product'     => $product,
-                'categories'  => $categories,
-                'ingredients' => $ingredients,
-                'recipes'     => $recipes
+                'product'        => $product,
+                'categories'     => $categories,
+                'ingredients'    => $ingredients,
+                'recipes'        => $recipes,
+                'comboItems'     => $comboItems,
+                'allProducts'    => $allProducts,
+                'activeBranchId' => $branchId
             ]);
         } else {
             $_SESSION['error'] = "Không tìm thấy sản phẩm!";
@@ -425,6 +705,8 @@ class ProductController extends Controller {
     }
 
     public function update() {
+        $this->requireAdminOnly(false);
+
         if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $id             = (int)$_POST['id'];
             $product_code   = trim($_POST['product_code'] ?? '');
@@ -432,21 +714,21 @@ class ProductController extends Controller {
             $category_id    = $_POST['category_id'] ?? null;
             $price          = (float)($_POST['price'] ?? 0);
             $cost_price     = (float)($_POST['cost_price'] ?? 0);
-            $manage_stock   = isset($_POST['manage_stock']) ? 1 : 0;
+            $is_combo       = isset($_POST['is_combo']) && (int)$_POST['is_combo'] === 1 ? 1 : 0;
+            $manage_stock   = (!$is_combo && isset($_POST['manage_stock'])) ? 1 : 0;
             $stock_quantity = $manage_stock ? (int)($_POST['stock_quantity'] ?? 0) : 0;
             $min_stock      = $manage_stock ? max(0, (int)($_POST['min_stock'] ?? 5)) : 5;
             $expiry_date    = ($manage_stock && !empty($_POST['expiry_date'])) ? trim($_POST['expiry_date']) : null;
             $status         = (int)($_POST['status'] ?? 1);
             $recipe_json    = $_POST['recipe_items_json'] ?? null;
+            $combo_json     = $_POST['combo_items_json'] ?? null;
 
-            $allowedMods    = ['size', 'sugar', 'ice', 'topping'];
-            $postedMods     = isset($_POST['modifiers']) && is_array($_POST['modifiers']) ? $_POST['modifiers'] : [];
-            $cleanMods      = array_values(array_intersect($allowedMods, $postedMods));
-            $modifiers_cfg  = implode(',', $cleanMods);
+            // Chuẩn hóa cấu hình Dynamic Modifiers
+            $rawModifiersCfg = $_POST['modifiers_config'] ?? '';
+            $modifiers_cfg   = $is_combo ? '' : $this->productModel->sanitizeModifiersJson($rawModifiersCfg);
 
-            $maxLimit = 100000000;
-
-            $currentProduct = $this->productModel->getProductById($id);
+            $branchId       = $this->getActiveBranchId();
+            $currentProduct = $this->productModel->getProductById($id, $branchId);
             $currentImage   = $currentProduct ? $currentProduct->image : 'default.jpg';
             $imageName      = $currentImage;
 
@@ -456,26 +738,8 @@ class ProductController extends Controller {
                 exit;
             }
 
-            if ($price <= 0 || $price > $maxLimit) {
-                $_SESSION['error'] = "Giá bán phải lớn hơn 0 và không vượt quá 100,000,000 đ!";
-                header("Location: " . BASE_URL . "/product/edit?id=" . $id);
-                exit;
-            }
-
-            if ($cost_price < 0 || $cost_price > $maxLimit) {
-                $_SESSION['error'] = "Giá Cost phải từ 0 đến 100,000,000 đ!";
-                header("Location: " . BASE_URL . "/product/edit?id=" . $id);
-                exit;
-            }
-
-            if ($manage_stock && ($stock_quantity < 0 || $stock_quantity > 1000000)) {
-                $_SESSION['error'] = "Số lượng tồn kho không hợp lệ (từ 0 đến 1,000,000)!";
-                header("Location: " . BASE_URL . "/product/edit?id=" . $id);
-                exit;
-            }
-
-            if ($cost_price >= $price) {
-                $_SESSION['error'] = "Giá bán phải lớn hơn giá cost!";
+            if ($price <= 0 || $cost_price < 0 || $cost_price >= $price) {
+                $_SESSION['error'] = "Giá bán phải lớn hơn Giá Cost và hợp lệ!";
                 header("Location: " . BASE_URL . "/product/edit?id=" . $id);
                 exit;
             }
@@ -496,9 +760,7 @@ class ProductController extends Controller {
                 $uploadDir = __DIR__ . '/../../public/uploads/';
                 $fileExtension = pathinfo($_FILES['image']['name'], PATHINFO_EXTENSION);
                 $imageName = time() . '_' . uniqid() . '.' . $fileExtension;
-                $targetFilePath = $uploadDir . $imageName;
-
-                if (move_uploaded_file($_FILES['image']['tmp_name'], $targetFilePath)) {
+                if (move_uploaded_file($_FILES['image']['tmp_name'], $uploadDir . $imageName)) {
                     if ($currentImage !== 'default.jpg' && file_exists($uploadDir . $currentImage)) {
                         unlink($uploadDir . $currentImage);
                     }
@@ -516,20 +778,31 @@ class ProductController extends Controller {
                 ':min_stock'        => $min_stock,
                 ':expiry_date'      => $expiry_date,
                 ':manage_stock'     => $manage_stock,
+                ':is_combo'         => $is_combo,
                 ':modifiers_config' => $modifiers_cfg,
                 ':image'            => $imageName,
                 ':status'           => $status
             ];
 
-            if ($this->productModel->updateProduct($data)) {
-                if ($manage_stock === 0 && $recipe_json !== null) {
+            if ($this->productModel->updateProduct($data, $branchId)) {
+                if ($is_combo === 1 && $combo_json !== null) {
+                    $comboItems = json_decode($combo_json, true);
+                    if (is_array($comboItems)) {
+                        $this->productModel->saveComboItems($id, $comboItems, true);
+                    }
+                    $this->productModel->saveProductRecipes($id, [], false);
+                } elseif ($manage_stock === 0 && $recipe_json !== null) {
                     $recipeItems = json_decode($recipe_json, true);
                     if (is_array($recipeItems)) {
                         $this->productModel->saveProductRecipes($id, $recipeItems, !empty($recipeItems));
                     }
-                } elseif ($manage_stock === 1) {
+                    $this->productModel->saveComboItems($id, [], false);
+                } else {
                     $this->productModel->saveProductRecipes($id, [], false);
+                    $this->productModel->saveComboItems($id, [], false);
                 }
+
+                AuditLogger::log('PRODUCT', 'UPDATE_PRODUCT', "Cập nhật thực đơn/công thức: {$product_name} ({$product_code}) - Giá " . number_format($price) . "đ", $product_code, 'normal');
                 $_SESSION['success'] = "Cập nhật sản phẩm thành công!";
                 header("Location: " . BASE_URL . "/product");
                 exit();
@@ -545,12 +818,7 @@ class ProductController extends Controller {
         header('Content-Type: application/json');
         $code = trim($_GET['code'] ?? '');
         $excludeId = $_GET['exclude_id'] ?? null;
-        if (empty($code)) {
-            echo json_encode(['exists' => false]);
-            exit;
-        }
-        $exists = $this->productModel->checkCodeExists($code, $excludeId);
-        echo json_encode(['exists' => $exists]);
+        echo json_encode(['exists' => !empty($code) ? $this->productModel->checkCodeExists($code, $excludeId) : false]);
         exit;
     }
 
@@ -558,12 +826,7 @@ class ProductController extends Controller {
         header('Content-Type: application/json');
         $name = trim($_GET['name'] ?? '');
         $excludeId = $_GET['exclude_id'] ?? null;
-        if (empty($name)) {
-            echo json_encode(['exists' => false]);
-            exit;
-        }
-        $exists = $this->productModel->checkNameExists($name, $excludeId);
-        echo json_encode(['exists' => $exists]);
+        echo json_encode(['exists' => !empty($name) ? $this->productModel->checkNameExists($name, $excludeId) : false]);
         exit;
     }
 
@@ -578,9 +841,7 @@ class ProductController extends Controller {
             $words = preg_split('/\s+/', trim($ascii));
             $initials = '';
             foreach ($words as $w) {
-                if (!empty($w)) {
-                    $initials .= strtoupper($w[0]);
-                }
+                if (!empty($w)) $initials .= strtoupper($w[0]);
             }
             if (strlen($initials) >= 2) {
                 $prefix = substr($initials, 0, 4);
@@ -595,28 +856,26 @@ class ProductController extends Controller {
                 break;
             }
         }
-
-        if (empty($sku)) {
-            $sku = $prefix . rand(100, 999);
-        }
+        if (empty($sku)) $sku = $prefix . rand(100, 999);
 
         echo json_encode(['sku' => $sku]);
         exit;
     }
 
     public function delete() {
-        $id = $_GET['id'] ?? 0;
+        $this->requireAdminOnly(false);
+
+        $id = (int)($_GET['id'] ?? 0);
         if ($id) {
             $product = $this->productModel->getProductById($id);
             $uploadDir = __DIR__ . '/../../public/uploads/';
             if ($product && !empty($product->image) && $product->image != 'default.jpg') {
                 $imagePath = $uploadDir . $product->image;
-                if (file_exists($imagePath)) {
-                    unlink($imagePath); 
-                }
+                if (file_exists($imagePath)) unlink($imagePath);
             }
 
             if ($this->productModel->deleteProduct($id)) {
+                AuditLogger::log('PRODUCT', 'DELETE_PRODUCT', "Xóa món khỏi thực đơn: " . ($product->product_name ?? "ID #{$id}"), $product->product_code ?? null, 'warning');
                 $_SESSION['success'] = "Xóa sản phẩm thành công!";
             } else {
                 $_SESSION['error'] = "Không thể xóa sản phẩm này!";
@@ -639,6 +898,8 @@ class ProductController extends Controller {
     }
 
     public function saveRecipe() {
+        $this->requireAdminOnly(true);
+
         header('Content-Type: application/json');
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             echo json_encode(['success' => false, 'message' => 'Invalid method']);
@@ -655,9 +916,11 @@ class ProductController extends Controller {
             exit;
         }
 
+        $product = $this->productModel->getProductById($productId);
         $result = $this->productModel->saveProductRecipes($productId, $items, true);
         if ($result['success']) {
             $costFormatted = number_format($result['calculated_cost']);
+            AuditLogger::log('PRODUCT', 'UPDATE_BOM_RECIPE', "Cập nhật công thức BOM cho món {$product->product_name} (Cost mới: {$costFormatted}đ)", $product->product_code ?? null, 'normal');
             echo json_encode([
                 'success'         => true,
                 'calculated_cost' => $result['calculated_cost'],

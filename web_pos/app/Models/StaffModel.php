@@ -1,0 +1,324 @@
+<?php
+// app/Models/StaffModel.php
+
+class StaffModel {
+    private $db;
+
+    public function __construct() {
+        $this->db = Database::getInstance();
+    }
+
+    /**
+     * Lấy thông tin user kèm tên chi nhánh phục vụ đăng nhập
+     */
+    public function getUserByUsernameWithBranch($username) {
+        $sql = "SELECT u.*, b.branch_name, b.branch_code
+                FROM users u
+                LEFT JOIN branches b ON u.branch_id = b.id
+                WHERE u.username = :username
+                LIMIT 1";
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute([':username' => $username]);
+        return $stmt->fetch(PDO::FETCH_ASSOC);
+    }
+
+    public function updateLastLogin($userId) {
+        $stmt = $this->db->prepare("UPDATE users SET last_login = NOW() WHERE id = :id");
+        $stmt->execute([':id' => $userId]);
+    }
+
+    /**
+     * Lấy danh sách tất cả chi nhánh
+     */
+    public function getAllBranches($onlyActive = false) {
+        $sql = "SELECT b.*,
+                (SELECT COUNT(*) FROM users u WHERE u.branch_id = b.id AND u.status = 1) AS active_staff_count
+                FROM branches b";
+        if ($onlyActive) {
+            $sql .= " WHERE b.status = 1";
+        }
+        $sql .= " ORDER BY b.id ASC";
+        return $this->db->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function getBranchById($id) {
+        $stmt = $this->db->prepare("SELECT * FROM branches WHERE id = :id LIMIT 1");
+        $stmt->execute([':id' => (int)$id]);
+        return $stmt->fetch(PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Lấy danh sách nhân viên kèm hiệu suất bán hàng & số ca làm việc
+     */
+    public function getStaffList($branchId = 0, $keyword = '', $roleFilter = '', $statusFilter = '') {
+        $where = ["1=1"];
+        $params = [];
+
+        if ($branchId > 0) {
+            $where[] = "u.branch_id = :branch_id";
+            $params[':branch_id'] = (int)$branchId;
+        }
+        if ($keyword !== '') {
+            $where[] = "(u.fullname LIKE :kw OR u.username LIKE :kw OR u.staff_code LIKE :kw OR u.phone LIKE :kw)";
+            $params[':kw'] = '%' . $keyword . '%';
+        }
+        if ($roleFilter !== '') {
+            $where[] = "u.role = :role";
+            $params[':role'] = $roleFilter;
+        }
+        if ($statusFilter !== '') {
+            $where[] = "u.status = :status";
+            $params[':status'] = (int)$statusFilter;
+        }
+
+        $sql = "SELECT u.*, b.branch_name, b.branch_code,
+                    (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id AND o.order_status = 'completed') AS total_orders,
+                    (SELECT COALESCE(SUM(o.final_amount), 0) FROM orders o WHERE o.user_id = u.id AND o.order_status = 'completed') AS total_revenue,
+                    (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id AND o.order_status IN ('cancelled','refunded')) AS cancelled_orders
+                FROM users u
+                LEFT JOIN branches b ON u.branch_id = b.id
+                WHERE " . implode(' AND ', $where) . "
+                ORDER BY FIELD(u.role, 'admin', 'manager', 'cashier'), u.status DESC, u.id ASC";
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Lấy chi tiết hồ sơ 1 nhân viên + lịch sử ca + nhật ký thao tác gần nhất
+     */
+    public function getStaffDetail($staffId) {
+        $stmt = $this->db->prepare("SELECT u.*, b.branch_name, b.branch_code FROM users u LEFT JOIN branches b ON u.branch_id = b.id WHERE u.id = :id");
+        $stmt->execute([':id' => (int)$staffId]);
+        $staff = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$staff) return null;
+
+        unset($staff['password']);
+
+        // Thống kê tổng quan
+        $statStmt = $this->db->prepare("SELECT
+                COUNT(CASE WHEN order_status = 'completed' THEN 1 END) AS completed_orders,
+                COALESCE(SUM(CASE WHEN order_status = 'completed' THEN final_amount ELSE 0 END), 0) AS total_sales,
+                COUNT(CASE WHEN order_status IN ('cancelled','refunded') THEN 1 END) AS cancelled_orders
+            FROM orders WHERE user_id = :uid");
+        $statStmt->execute([':uid' => (int)$staffId]);
+        $staff['stats'] = $statStmt->fetch(PDO::FETCH_ASSOC);
+
+        // Lịch sử 10 ca gần nhất
+        $shiftStmt = $this->db->prepare("SELECT id, shift_name, start_time, end_time, initial_cash, ending_cash_actual, total_revenue, status, variance_note
+            FROM shifts
+            WHERE user_id = :uid OR cashier_id = :code OR cashier_id = :uname
+            ORDER BY id DESC LIMIT 10");
+        $shiftStmt->execute([
+            ':uid'   => (int)$staffId,
+            ':code'  => $staff['staff_code'] ?? '',
+            ':uname' => $staff['username']
+        ]);
+        $staff['recent_shifts'] = $shiftStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        // 20 thao tác gần nhất trong Audit Log
+        $logStmt = $this->db->prepare("SELECT a.*, b.branch_name
+            FROM audit_logs a
+            LEFT JOIN branches b ON a.branch_id = b.id
+            WHERE a.user_id = :uid
+            ORDER BY a.id DESC LIMIT 20");
+        $logStmt->execute([':uid' => (int)$staffId]);
+        $staff['recent_logs'] = $logStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        return $staff;
+    }
+
+    /**
+     * Tạo mới hoặc cập nhật tài khoản nhân viên
+     */
+   public function saveStaff($data) {
+        $id       = (int)($data['id'] ?? 0);
+        $username = trim($data['username'] ?? '');
+        $fullname = trim($data['fullname'] ?? '');
+        $phoneRaw = preg_replace('/[\s\.\-]+/', '', trim($data['phone'] ?? ''));
+        $role     = in_array($data['role'] ?? '', ['admin', 'manager', 'cashier'], true) ? $data['role'] : 'cashier';
+        $branchId = (int)($data['branch_id'] ?? 1);
+        $status   = isset($data['status']) ? (int)$data['status'] : 1;
+        $password = trim($data['password'] ?? '');
+
+        if ($username === '' || $fullname === '') {
+            return ['success' => false, 'message' => 'Tên đăng nhập và Họ tên không được để trống!'];
+        }
+
+        // Chuẩn hóa +84 về đầu 0 và kiểm tra định dạng SĐT Việt Nam (10 chữ số, đầu 03/05/07/08/09)
+        $phone = $phoneRaw;
+        if ($phone !== '') {
+            if (strpos($phone, '+84') === 0) {
+                $phone = '0' . substr($phone, 3);
+            } elseif (strpos($phone, '84') === 0 && strlen($phone) === 11) {
+                $phone = '0' . substr($phone, 2);
+            }
+
+            if (!preg_match('/^(03|05|07|08|09)[0-9]{8}$/', $phone)) {
+                return [
+                    'success' => false,
+                    'message' => 'Số điện thoại không hợp lệ! Vui lòng nhập đúng 10 chữ số di động Việt Nam (bắt đầu bằng 03, 05, 07, 08 hoặc 09).'
+                ];
+            }
+
+            // Kiểm tra trùng SĐT với nhân viên khác
+            $chkPhone = $this->db->prepare("SELECT id, fullname FROM users WHERE phone = :phone AND id != :id LIMIT 1");
+            $chkPhone->execute([':phone' => $phone, ':id' => $id]);
+            if ($dupUser = $chkPhone->fetch(PDO::FETCH_ASSOC)) {
+                return [
+                    'success' => false,
+                    'message' => "Số điện thoại '{$phone}' đã được đăng ký cho nhân viên {$dupUser['fullname']}!"
+                ];
+            }
+        }
+
+        // Kiểm tra trùng username
+        $chk = $this->db->prepare("SELECT id FROM users WHERE username = :username AND id != :id LIMIT 1");
+        $chk->execute([':username' => $username, ':id' => $id]);
+        if ($chk->fetch()) {
+            return ['success' => false, 'message' => "Tên đăng nhập '{$username}' đã tồn tại trên hệ thống!"];
+        }
+
+        if ($id > 0) {
+            if ($password !== '') {
+                $hash = password_hash($password, PASSWORD_BCRYPT);
+                $sql = "UPDATE users SET username = :username, password = :password, fullname = :fullname, phone = :phone, role = :role, branch_id = :branch_id, status = :status WHERE id = :id";
+                $stmt = $this->db->prepare($sql);
+                $stmt->execute([
+                    ':username' => $username, ':password' => $hash, ':fullname' => $fullname,
+                    ':phone' => $phone, ':role' => $role, ':branch_id' => $branchId, ':status' => $status, ':id' => $id
+                ]);
+            } else {
+                $sql = "UPDATE users SET username = :username, fullname = :fullname, phone = :phone, role = :role, branch_id = :branch_id, status = :status WHERE id = :id";
+                $stmt = $this->db->prepare($sql);
+                $stmt->execute([
+                    ':username' => $username, ':fullname' => $fullname,
+                    ':phone' => $phone, ':role' => $role, ':branch_id' => $branchId, ':status' => $status, ':id' => $id
+                ]);
+            }
+            return ['success' => true, 'id' => $id, 'is_new' => false, 'message' => 'Đã cập nhật thông tin nhân viên!'];
+        } else {
+            if ($password === '') {
+                $password = '123456';
+            }
+            $hash = password_hash($password, PASSWORD_BCRYPT);
+            $sql = "INSERT INTO users (username, password, fullname, phone, role, branch_id, status, created_at)
+                    VALUES (:username, :password, :fullname, :phone, :role, :branch_id, :status, NOW())";
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute([
+                ':username' => $username, ':password' => $hash, ':fullname' => $fullname,
+                ':phone' => $phone, ':role' => $role, ':branch_id' => $branchId, ':status' => $status
+            ]);
+            $newId = (int)$this->db->lastInsertId();
+            $staffCode = 'NV' . str_pad($newId, 3, '0', STR_PAD_LEFT);
+            $this->db->prepare("UPDATE users SET staff_code = :code WHERE id = :id")->execute([':code' => $staffCode, ':id' => $newId]);
+
+            return ['success' => true, 'id' => $newId, 'staff_code' => $staffCode, 'is_new' => true, 'message' => "Đã tạo tài khoản nhân viên {$staffCode} thành công!"];
+        }
+    }
+    /**
+     * Bật/Tắt trạng thái hoạt động tài khoản nhân viên
+     */
+    public function toggleStaffStatus($staffId) {
+        $stmt = $this->db->prepare("SELECT id, username, fullname, status FROM users WHERE id = :id LIMIT 1");
+        $stmt->execute([':id' => (int)$staffId]);
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$user) {
+            return ['success' => false, 'message' => 'Không tìm thấy nhân viên!'];
+        }
+        $newStatus = ((int)$user['status'] === 1) ? 0 : 1;
+        $this->db->prepare("UPDATE users SET status = :st WHERE id = :id")->execute([':st' => $newStatus, ':id' => (int)$staffId]);
+        return ['success' => true, 'new_status' => $newStatus, 'user' => $user];
+    }
+
+    /**
+     * Lưu thông tin Chi nhánh (Thêm mới / Cập nhật)
+     */
+    public function saveBranch($data) {
+        $id      = (int)($data['id'] ?? 0);
+        $code    = strtoupper(trim($data['branch_code'] ?? ''));
+        $name    = trim($data['branch_name'] ?? '');
+        $address = trim($data['address'] ?? '');
+        $phone   = trim($data['phone'] ?? '');
+        $status  = isset($data['status']) ? (int)$data['status'] : 1;
+
+        if ($code === '' || $name === '') {
+            return ['success' => false, 'message' => 'Mã chi nhánh và Tên chi nhánh không được để trống!'];
+        }
+
+        $chk = $this->db->prepare("SELECT id FROM branches WHERE branch_code = :code AND id != :id LIMIT 1");
+        $chk->execute([':code' => $code, ':id' => $id]);
+        if ($chk->fetch()) {
+            return ['success' => false, 'message' => "Mã chi nhánh '{$code}' đã tồn tại!"];
+        }
+
+        if ($id > 0) {
+            $sql = "UPDATE branches SET branch_code = :code, branch_name = :name, address = :address, phone = :phone, status = :status WHERE id = :id";
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute([':code' => $code, ':name' => $name, ':address' => $address, ':phone' => $phone, ':status' => $status, ':id' => $id]);
+            return ['success' => true, 'message' => 'Đã cập nhật thông tin chi nhánh!'];
+        } else {
+            $sql = "INSERT INTO branches (branch_code, branch_name, address, phone, status, created_at)
+                    VALUES (:code, :name, :address, :phone, :status, NOW())";
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute([':code' => $code, ':name' => $name, ':address' => $address, ':phone' => $phone, ':status' => $status]);
+            $newBranchId = (int)$this->db->lastInsertId();
+
+            // Tự động khởi tạo danh mục tồn kho rỗng (0) cho chi nhánh mới để sẵn sàng nhập hàng
+            $this->db->prepare("INSERT IGNORE INTO branch_ingredient_stocks (branch_id, ingredient_id, stock_quantity)
+                                SELECT :bid, id, 0 FROM ingredients")->execute([':bid' => $newBranchId]);
+
+            return ['success' => true, 'message' => 'Đã thêm chi nhánh mới vào chuỗi!'];
+        }
+    }
+
+    /**
+     * Truy vấn Nhật ký giám sát thao tác nhân viên (Audit Logs) theo bộ lọc đa chiều
+     */
+    public function getAuditLogs($filters = [], $limit = 150) {
+        $where = ["1=1"];
+        $params = [];
+
+        if (!empty($filters['branch_id']) && (int)$filters['branch_id'] > 0) {
+            $where[] = "a.branch_id = :branch_id";
+            $params[':branch_id'] = (int)$filters['branch_id'];
+        }
+        if (!empty($filters['user_id']) && (int)$filters['user_id'] > 0) {
+            $where[] = "a.user_id = :user_id";
+            $params[':user_id'] = (int)$filters['user_id'];
+        }
+        if (!empty($filters['module'])) {
+            $where[] = "a.module = :module";
+            $params[':module'] = $filters['module'];
+        }
+        if (!empty($filters['severity'])) {
+            $where[] = "a.severity = :severity";
+            $params[':severity'] = $filters['severity'];
+        }
+        if (!empty($filters['date_from'])) {
+            $where[] = "DATE(a.created_at) >= :date_from";
+            $params[':date_from'] = $filters['date_from'];
+        }
+        if (!empty($filters['date_to'])) {
+            $where[] = "DATE(a.created_at) <= :date_to";
+            $params[':date_to'] = $filters['date_to'];
+        }
+        if (!empty($filters['keyword'])) {
+            $where[] = "(a.summary LIKE :kw OR a.target_code LIKE :kw OR a.actor_name LIKE :kw)";
+            $params[':kw'] = '%' . $filters['keyword'] . '%';
+        }
+
+        $sql = "SELECT a.*, b.branch_name, b.branch_code, u.staff_code
+                FROM audit_logs a
+                LEFT JOIN branches b ON a.branch_id = b.id
+                LEFT JOIN users u ON a.user_id = u.id
+                WHERE " . implode(' AND ', $where) . "
+                ORDER BY a.id DESC
+                LIMIT " . (int)$limit;
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+}

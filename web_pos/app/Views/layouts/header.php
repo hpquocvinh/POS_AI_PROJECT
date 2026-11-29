@@ -15,7 +15,6 @@
     <!-- Modern SaaS Admin Theme -->
     <?php $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/public'); ?>
     <link rel="stylesheet" href="<?= $assetBase ?>/css/modern-admin.css?v=<?= time() ?>">
-    <link rel="stylesheet" href="/POS_AI_PROJECT/web_pos/public/css/modern-admin.css?v=<?= time() ?>">
     <style>
         :root {
             --sidebar-width: 260px;
@@ -173,6 +172,24 @@ if (!function_exists('isMenuActive')) {
         return ($route === $prefix || strpos($route, $prefix . '/') === 0) ? 'active' : '';
     }
 }
+
+$currentUserRole = strtolower($_SESSION['user']['role'] ?? 'cashier');
+$isManagement    = in_array($currentUserRole, ['admin', 'manager'], true);
+$activeBranchId  = (int)($_SESSION['current_branch_id'] ?? ($_SESSION['user']['branch_id'] ?? 1));
+
+$headerBranches = [];
+try {
+    $hDb = Database::getInstance();
+    $headerBranches = $hDb->query("SELECT id, branch_code, branch_name FROM branches WHERE status = 1 ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
+    $headerBranches = [['id' => 1, 'branch_code' => 'CN01', 'branch_name' => 'CN Bình Thạnh (Trụ sở)']];
+}
+
+$roleDisplayNames = [
+    'admin'   => 'Quản trị viên',
+    'manager' => 'Quản lý cửa hàng',
+    'cashier' => 'Thu ngân POS'
+];
 ?>
 
 <!-- Sidebar Menu -->
@@ -185,26 +202,37 @@ if (!function_exists('isMenuActive')) {
     </div>
     
     <div class="sidebar-menu">
+        <?php if ($isManagement): ?>
         <div class="menu-header">TỔNG QUAN</div>
         <a href="<?= BASE_URL ?>/dashboard" class="nav-link-custom <?= isMenuActive('/dashboard', $route) ?>">
             <i class="fa-solid fa-chart-pie"></i> Dashboard
         </a>
+        <?php endif; ?>
 
         <div class="menu-header">BÁN HÀNG & QUẢN LÝ</div>
         <a href="<?= BASE_URL ?>/pos" class="nav-link-custom <?= isMenuActive('/pos', $route) ?>">
             <i class="fa-solid fa-cash-register"></i> Màn Hình POS
         </a>
+
+        <?php if ($isManagement): ?>
         <a href="<?= BASE_URL ?>/product" class="nav-link-custom <?= isMenuActive('/product', $route) ?>">
             <i class="fa-solid fa-box-archive"></i> Sản Phẩm & Kho
         </a>
         <a href="<?= BASE_URL ?>/category" class="nav-link-custom <?= isMenuActive('/category', $route) ?>">
             <i class="fa-solid fa-layer-group"></i> Quản Lý Danh Mục 
         </a>
+        <?php endif; ?>
+
         <a href="<?= BASE_URL ?>/orderManage" class="nav-link-custom <?= isMenuActive('/orderManage', $route) ?>">
             <i class="fa-solid fa-receipt"></i> Đơn Hàng
         </a>
         <a href="<?= BASE_URL ?>/customer" class="nav-link-custom <?= isMenuActive('/customer', $route) ?>">
             <i class="fa-solid fa-users"></i> Khách Hàng
+        </a>
+
+        <?php if ($isManagement): ?>
+        <a href="<?= BASE_URL ?>/staff" class="nav-link-custom <?= isMenuActive('/staff', $route) ?>">
+            <i class="fa-solid fa-user-shield"></i> Nhân Viên & Nhật Ký
         </a>
 
         <div class="menu-header">TRÍ TUỆ NHÂN TẠO (AI)</div>
@@ -214,6 +242,7 @@ if (!function_exists('isMenuActive')) {
         <a href="<?= BASE_URL ?>/ai/trends" class="nav-link-custom <?= isMenuActive('/ai/trends', $route) ?>">
             <i class="fa-solid fa-chart-line"></i> Phân Tích Xu Hướng
         </a>
+        <?php endif; ?>
     </div>
 
     <div class="p-3 border-top border-secondary border-opacity-25">
@@ -222,8 +251,8 @@ if (!function_exists('isMenuActive')) {
                 <?= strtoupper(substr($_SESSION['user']['username'] ?? 'A', 0, 1)) ?>
             </div>
             <div class="flex-grow-1 overflow-hidden">
-                <h6 class="text-white mb-0 text-truncate font-size-14"><?= $_SESSION['user']['fullname'] ?? 'Quản Trị Viên' ?></h6>
-                <small class="text-muted d-block text-capitalize"><?= $_SESSION['user']['role'] ?? 'admin' ?></small>
+                <h6 class="text-white mb-0 text-truncate font-size-14"><?= htmlspecialchars($_SESSION['user']['fullname'] ?? 'Quản Trị Viên') ?></h6>
+                <small class="text-muted d-block"><?= $roleDisplayNames[$currentUserRole] ?? 'Nhân viên' ?></small>
             </div>
             <a href="<?= BASE_URL ?>/auth/logout" class="text-danger ms-2" title="Đăng xuất">
                 <i class="fa-solid fa-right-from-bracket"></i>
@@ -240,14 +269,19 @@ if (!function_exists('isMenuActive')) {
             <h5 class="fw-bold m-0 text-dark">Hệ Thống Quản Lý Bán Hàng Chuỗi F&B Tích Hợp AI</h5>
         </div>
         <div class="d-flex align-items-center gap-3">
-            <!-- BỘ LỌC ĐA CHI NHÁNH (ĐỒNG BỘ VỚI POS) -->
-            <div class="branch-selector-box" title="Chuyển đổi chi nhánh vận hành">
+            <div class="branch-selector-box" title="<?= $currentUserRole === 'admin' ? 'Chuyển đổi chi nhánh vận hành' : 'Chi nhánh làm việc được phân công' ?>">
                 <i class="fa-solid fa-store text-primary" style="font-size: 13px;"></i>
-                <select id="global-branch-selector" class="form-select form-select-sm" onchange="handleGlobalBranchChange(this)">
-                    <option value="CN01">CN Bình Thạnh (Trụ sở)</option>
-                    <option value="CN02">CN Quận 1 (Nguyễn Huệ)</option>
-                    <option value="CN03">CN Quận 3 (Võ Văn Tần)</option>
-                    <option value="CN04">CN Thủ Đức (Võ Văn Ngân)</option>
+                <select id="global-branch-selector" class="form-select form-select-sm"
+                        onchange="handleGlobalBranchChange(this)"
+                        <?= $currentUserRole !== 'admin' ? 'disabled' : '' ?>>
+                    <?php if ($currentUserRole === 'admin' && strpos($route, '/pos') === false): ?>
+                        <option value="0" <?= $activeBranchId === 0 ? 'selected' : '' ?>>Toàn chuỗi (Tất cả CN)</option>
+                    <?php endif; ?>
+                    <?php foreach ($headerBranches as $br): ?>
+                        <option value="<?= (int)$br['id'] ?>" <?= (int)$br['id'] === $activeBranchId ? 'selected' : '' ?>>
+                            <?= htmlspecialchars($br['branch_name']) ?>
+                        </option>
+                    <?php endforeach; ?>
                 </select>
             </div>
 
@@ -262,29 +296,32 @@ if (!function_exists('isMenuActive')) {
     </header>
 
     <script>
-        document.addEventListener('DOMContentLoaded', function() {
-            const branchSel = document.getElementById('global-branch-selector');
-            if (branchSel) {
-                const savedBranch = localStorage.getItem('pos_selected_branch') || localStorage.getItem('smart_fnb_active_branch') || 'CN01';
-                branchSel.value = savedBranch;
-            }
-        });
-        function handleGlobalBranchChange(sel) {
-            localStorage.setItem('pos_selected_branch', sel.value);
-            localStorage.setItem('smart_fnb_active_branch', sel.value);
-            const posBranchSel = document.getElementById('pos-branch-select');
-            if (posBranchSel && posBranchSel.value !== sel.value) {
-                posBranchSel.value = sel.value;
-            }
-            if (typeof currentBranchId !== 'undefined') {
-                currentBranchId = sel.value;
-            }
-            const branchName = sel.options[sel.selectedIndex].text;
-            if (typeof showCustomAlert === 'function') {
-                showCustomAlert('Đã chuyển hệ thống vận hành sang: ' + branchName, 'Đa Chi Nhánh Chuỗi', 'info');
+        async function handleGlobalBranchChange(sel) {
+            const branchId = sel.value;
+            const fd = new FormData();
+            fd.append('branch_id', branchId);
+
+            try {
+                const res = await fetch('<?= BASE_URL ?>/staff/switchBranch', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (data.success) {
+                    localStorage.setItem('pos_selected_branch', branchId);
+                    location.reload();
+                } else if (typeof showCustomAlert === 'function') {
+                    showCustomAlert(data.message || 'Không thể chuyển chi nhánh!', 'Thông báo', 'warning');
+                }
+            } catch (e) {
+                console.error(e);
             }
         }
     </script>
 
     <!-- Content Body -->
     <main class="<?= (strpos($_SERVER['REQUEST_URI'], 'pos') !== false) ? 'content-body-pos' : 'content-body' ?>">
+        <?php if (!empty($_SESSION['flash_error'])): ?>
+            <div class="alert alert-warning border-0 shadow-sm rounded-3 mb-3 d-flex align-items-center">
+                <i class="fa-solid fa-triangle-exclamation me-2"></i>
+                <span><?= htmlspecialchars($_SESSION['flash_error']) ?></span>
+            </div>
+            <?php unset($_SESSION['flash_error']); ?>
+        <?php endif; ?>

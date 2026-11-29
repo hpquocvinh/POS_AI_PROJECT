@@ -1,4 +1,7 @@
 <?php
+// app/Core/Controller.php
+// Base Controller cung cấp các phương thức dùng chung cho toàn bộ hệ thống MVC
+
 class Controller {
     public function model($model) {
         require_once "../app/Models/" . $model . ".php";
@@ -6,7 +9,6 @@ class Controller {
     }
 
     public function view($view, $data = []) {
-        // Tách mảng $data thành các biến tương ứng để View nhận dữ liệu
         if (is_array($data)) {
             extract($data);
         }
@@ -16,5 +18,57 @@ class Controller {
         } else {
             die("View " . $view . " không tồn tại.");
         }
+    }
+
+    /**
+     * Lấy thông tin người dùng hiện tại từ Session
+     */
+    protected function getCurrentUser() {
+        return $_SESSION['user'] ?? null;
+    }
+
+    /**
+     * Lấy vai trò hiện tại: admin | manager | cashier
+     */
+    protected function getCurrentRole() {
+        return strtolower($_SESSION['user']['role'] ?? 'cashier');
+    }
+
+    /**
+     * Lấy ID chi nhánh đang vận hành (0 = Toàn chuỗi - chỉ dành cho Admin)
+     */
+    protected function getActiveBranchId() {
+        $role = $this->getCurrentRole();
+        $assignedBranch = (int)($_SESSION['user']['branch_id'] ?? 1);
+        if ($role !== 'admin') {
+            return $assignedBranch;
+        }
+        return isset($_SESSION['current_branch_id']) ? (int)$_SESSION['current_branch_id'] : $assignedBranch;
+    }
+
+    /**
+     * Chốt chặn kiểm tra quyền ngay trong từng Action nhạy cảm (xóa, hủy, chốt ca hộ...)
+     */
+    protected function requireRole(array $allowedRoles, $isJson = true) {
+        $role = $this->getCurrentRole();
+        if (!in_array($role, $allowedRoles, true)) {
+            if ($isJson) {
+                $this->jsonResponse(['success' => false, 'message' => 'Từ chối truy cập: Chức năng chỉ dành cho Quản lý / Quản trị viên!'], 403);
+            } else {
+                $_SESSION['flash_error'] = 'Bạn không có quyền thực hiện thao tác này!';
+                header("Location: " . BASE_URL . "/pos");
+                exit();
+            }
+        }
+    }
+
+    /**
+     * Trả dữ liệu JSON chuẩn cho các API AJAX
+     */
+    protected function jsonResponse($payload, $statusCode = 200) {
+        http_response_code($statusCode);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+        exit();
     }
 }
