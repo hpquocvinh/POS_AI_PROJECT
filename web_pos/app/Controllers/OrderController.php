@@ -7,100 +7,24 @@ class OrderController extends Controller {
     public function __construct() {
         date_default_timezone_set('Asia/Ho_Chi_Minh');
         $this->orderModel = $this->model('OrderModel');
-        $this->ensureDatabaseSchema();
+        // Schema changes are managed centrally in schema_updates.sql, not at request time.
+    }
+
+    /** Xác định chi nhánh đang bán; nhân viên không thể tự gửi branch_id tùy ý từ trình duyệt. */
+    private function getCheckoutBranchId() {
+        $role = strtolower($_SESSION['user']['role'] ?? 'cashier');
+        $assignedBranch = (int)($_SESSION['user']['branch_id'] ?? 0);
+        if ($role === 'admin') {
+            $active = (int)($_SESSION['current_branch_id'] ?? $assignedBranch);
+            // POS luôn vận hành tại một chi nhánh cụ thể; không dùng ngữ cảnh Toàn chuỗi để bán hàng.
+            return $active > 0 ? $active : max(1, $assignedBranch);
+        }
+        return max(1, $assignedBranch);
     }
 
     /**
      * Tự động kiểm tra và nâng cấp cấu trúc cột an toàn (không làm mất dữ liệu cũ)
      */
-    private function ensureDatabaseSchema() {
-        try {
-            $db = Database::getInstance();
-            $db->exec("ALTER TABLE orders MODIFY COLUMN total_amount DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE orders MODIFY COLUMN discount DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE orders MODIFY COLUMN final_amount DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE orders MODIFY COLUMN customer_pay DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE orders MODIFY COLUMN change_amount DECIMAL(15,2) DEFAULT 0");
-
-            $checkVatCol = $db->query("SHOW COLUMNS FROM orders LIKE 'vat_percent'");
-            if (!$checkVatCol || $checkVatCol->rowCount() == 0) {
-                $db->exec("ALTER TABLE orders ADD COLUMN vat_percent DECIMAL(5,2) DEFAULT 8.00");
-            }
-
-            // Đảm bảo có sẵn cột cancel_reason và audit_log để đồng bộ với trang Quản lý đơn hàng
-            $checkCancelOrderCol = $db->query("SHOW COLUMNS FROM orders LIKE 'cancel_reason'");
-            if (!$checkCancelOrderCol || $checkCancelOrderCol->rowCount() == 0) {
-                $db->exec("ALTER TABLE orders ADD COLUMN cancel_reason VARCHAR(255) NULL AFTER order_status");
-            }
-            $checkAuditLogCol = $db->query("SHOW COLUMNS FROM orders LIKE 'audit_log'");
-            if (!$checkAuditLogCol || $checkAuditLogCol->rowCount() == 0) {
-                $db->exec("ALTER TABLE orders ADD COLUMN audit_log TEXT NULL AFTER cancel_reason");
-            }
-
-
-
-            $db->exec("ALTER TABLE shifts MODIFY COLUMN initial_cash DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE shifts MODIFY COLUMN total_revenue DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE shifts MODIFY COLUMN offline_revenue DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE shifts MODIFY COLUMN online_revenue DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE shifts MODIFY COLUMN total_cash_sales DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE shifts MODIFY COLUMN total_bank_sales DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE shifts MODIFY COLUMN total_app_sales DECIMAL(15,2) DEFAULT 0");
-            $db->exec("ALTER TABLE shifts MODIFY COLUMN ending_cash_actual DECIMAL(15,2) DEFAULT 0");
-
-            // Cột mới cho phiếu kết ca (tiền giữ két & ghi chú chênh lệch)
-            $checkVarNote = $db->query("SHOW COLUMNS FROM shifts LIKE 'variance_note'");
-            if (!$checkVarNote || $checkVarNote->rowCount() == 0) {
-                $db->exec("ALTER TABLE shifts ADD COLUMN variance_note VARCHAR(255) NULL");
-            }
-            $checkRetained = $db->query("SHOW COLUMNS FROM shifts LIKE 'retained_cash'");
-            if (!$checkRetained || $checkRetained->rowCount() == 0) {
-                $db->exec("ALTER TABLE shifts ADD COLUMN retained_cash DECIMAL(15,2) DEFAULT 0");
-            }
-
-            // Nâng cấp bảng customers
-            $db->exec("ALTER TABLE customers MODIFY COLUMN total_points INT DEFAULT 0");
-            $db->exec("ALTER TABLE customers MODIFY COLUMN lifetime_spend DECIMAL(15,2) DEFAULT 0");
-
-            $checkRankUpdateCol = $db->query("SHOW COLUMNS FROM customers LIKE 'rank_updated_at'");
-            if (!$checkRankUpdateCol || $checkRankUpdateCol->rowCount() == 0) {
-                $db->exec("ALTER TABLE customers ADD COLUMN rank_updated_at DATETIME DEFAULT CURRENT_TIMESTAMP");
-            }
-
-            $checkMaintPointsCol = $db->query("SHOW COLUMNS FROM customers LIKE 'maintained_points'");
-            if (!$checkMaintPointsCol || $checkMaintPointsCol->rowCount() == 0) {
-                $db->exec("ALTER TABLE customers ADD COLUMN maintained_points INT DEFAULT 0");
-            }
-
-            // Đồng bộ dữ liệu cũ: Nếu khách đã có điểm mà lifetime_spend = 0 thì quy đổi mốc chi tiêu tương ứng để không bị tụt hạng khi tiêu điểm
-            $db->exec("UPDATE customers SET lifetime_spend = total_points * 10000 WHERE lifetime_spend = 0 AND total_points > 0");
-
-            // Bảng system_settings
-            $db->exec("CREATE TABLE IF NOT EXISTS system_settings (
-                setting_key VARCHAR(50) PRIMARY KEY,
-                setting_value VARCHAR(255) NOT NULL,
-                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-
-            $checkSetting = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'vat_percent'");
-            if (!$checkSetting || $checkSetting->rowCount() == 0) {
-                $db->exec("INSERT INTO system_settings (setting_key, setting_value) VALUES ('vat_percent', '8.00')");
-            }
-
-            // Bảng reservations: thêm cột cancel_reason & guest_count
-            $checkCancelCol = $db->query("SHOW COLUMNS FROM reservations LIKE 'cancel_reason'");
-            if (!$checkCancelCol || $checkCancelCol->rowCount() == 0) {
-                $db->exec("ALTER TABLE reservations ADD COLUMN cancel_reason VARCHAR(255) NULL");
-            }
-            $checkGuestCol = $db->query("SHOW COLUMNS FROM reservations LIKE 'guest_count'");
-            if (!$checkGuestCol || $checkGuestCol->rowCount() == 0) {
-                $db->exec("ALTER TABLE reservations ADD COLUMN guest_count INT DEFAULT 2 AFTER customer_phone");
-            }
-        } catch (Exception $e) {
-            // Bỏ qua nếu đã nâng cấp
-        }
-    }
-
     private function getLoyaltySettingsData($db) {
         $defaults = [
             'vnd_per_point_earn'   => 10000,
@@ -131,15 +55,24 @@ class OrderController extends Controller {
 
     public function index() {
         $db = Database::getInstance();
-        $stmtShift = $db->prepare("SELECT * FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1");
-        $stmtShift->execute();
+        $branchId = $this->getCheckoutBranchId();
+        $stmtShift = $db->prepare("SELECT * FROM shifts WHERE status = 'open' AND branch_id = ? ORDER BY id DESC LIMIT 1");
+        $stmtShift->execute([$branchId]);
         $activeShift = $stmtShift->fetch(PDO::FETCH_ASSOC);
 
+        $bestSellerIds = [];
+        try {
+            $stmtBest = $db->prepare("SELECT product_id FROM branch_best_sellers WHERE branch_id = ? ORDER BY total_sold DESC, product_id ASC");
+            $stmtBest->execute([$branchId]);
+            $bestSellerIds = array_map('intval', $stmtBest->fetchAll(PDO::FETCH_COLUMN));
+        } catch (Throwable $e) { $bestSellerIds = []; }
         $data = [
-            'areas'       => $this->orderModel->getAreasWithTables(),
+            'areas'       => $this->orderModel->getAreasWithTables($branchId),
             'categories'  => $this->orderModel->getCategories(),
-            'products'    => $this->orderModel->getProducts(),
-            'activeShift' => $activeShift
+            'products'    => $this->orderModel->getProducts($branchId),
+            'activeShift' => $activeShift,
+            'activeBranchId' => $branchId,
+            'bestSellerIds' => $bestSellerIds
         ];
         $this->view('pos/index', $data);
     }
@@ -324,10 +257,28 @@ class OrderController extends Controller {
     }
 
     public function checkout() {
+        // Cashier chỉ được xem điểm/hạng; không được đổi điểm hoặc dùng quà trong POS.
+        if ($this->getCurrentRole() === 'cashier') {
+            $payload = json_decode(file_get_contents('php://input'), true) ?: [];
+            $redeemedPoints = (int)($payload['points_redeemed'] ?? 0);
+            $hasGift = false;
+            foreach (($payload['items'] ?? []) as $cartItem) {
+                if (!empty($cartItem['is_gift']) || strpos((string)($cartItem['id'] ?? ''), 'GIFT') === 0) { $hasGift = true; break; }
+            }
+            if ($redeemedPoints > 0 || $hasGift) {
+                header('Content-Type: application/json; charset=utf-8');
+                http_response_code(403);
+                echo json_encode(['success'=>false,'message'=>'Thu ngân chỉ được xem thông tin điểm/quà; thao tác đổi điểm và đổi quà cần Admin/Manager.'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            // Đã đọc body để kiểm tra quyền; giữ payload cho phần xử lý checkout bên dưới.
+            $GLOBALS['__pos_checkout_payload'] = $payload;
+        }
+
         header('Content-Type: application/json');
         
         $rawInput = file_get_contents('php://input');
-        $data = json_decode($rawInput, true);
+        $data = $GLOBALS['__pos_checkout_payload'] ?? json_decode($rawInput, true);
 
         if (!$data || empty($data['items'])) {
             echo json_encode(['success' => false, 'message' => 'Dữ liệu giỏ hàng trống hoặc không hợp lệ!']);
@@ -335,11 +286,30 @@ class OrderController extends Controller {
         }
 
         $data['user_id'] = $_SESSION['user']['id'] ?? 1;
+        $data['branch_id'] = $this->getCheckoutBranchId();
+        if ($data['branch_id'] <= 0) {
+            echo json_encode(['success' => false, 'message' => 'Vui lòng chọn chi nhánh trước khi thanh toán!']);
+            exit;
+        }
         $finalAmount = (float)($data['final_amount'] ?? 0);
         $customerId  = !empty($data['customer_id']) ? (int)$data['customer_id'] : null;
 
-        // Luôn khởi tạo kết nối $db trước để thanh toán khách vãng lai không bị lỗi thiếu $db
+        // Ca tồn đọng từ ngày trước phải được chốt trước khi phát sinh đơn mới.
         $db = Database::getInstance();
+        $activeShiftId = (int)($data['shift_id'] ?? 0);
+        $shiftCheck = $db->prepare("SELECT id, start_time, status FROM shifts WHERE id = ? AND branch_id = ? LIMIT 1");
+        $shiftCheck->execute([$activeShiftId, (int)$data['branch_id']]);
+        $activeShift = $shiftCheck->fetch(PDO::FETCH_ASSOC);
+        if (!$activeShift || $activeShift['status'] !== 'open') {
+            echo json_encode(['success' => false, 'message' => 'Ca làm việc không hợp lệ hoặc đã kết thúc. Vui lòng đồng bộ lại ca.']);
+            exit;
+        }
+        if (substr((string)$activeShift['start_time'], 0, 10) < date('Y-m-d')) {
+            echo json_encode(['success' => false, 'message' => 'Ca làm việc đang tồn đọng từ ngày trước. Vui lòng chốt ca cũ trước khi tiếp tục bán hàng.']);
+            exit;
+        }
+
+        // Thiết lập điểm thành viên sau khi đã xác thực ca bán hàng.
         $settings = $this->getLoyaltySettingsData($db);
         $vndPerPointEarn = max(1000, (float)$settings['vnd_per_point_earn']);
 
@@ -438,12 +408,33 @@ class OrderController extends Controller {
             }
 
             $db = Database::getInstance();
-            $db->exec("UPDATE shifts SET status = 'closed', end_time = NOW() WHERE status = 'open'");
+            $branchId = $this->getCheckoutBranchId();
+            if ($branchId <= 0) {
+                echo json_encode(['success' => false, 'message' => 'Vui lòng chọn chi nhánh trước khi mở ca!']);
+                exit;
+            }
+            // Không tự động đóng ca cũ: phải giữ nguyên số liệu và yêu cầu người dùng kết ca thủ công.
+            $existingStmt = $db->prepare("SELECT id, start_time FROM shifts WHERE status = 'open' AND branch_id = ? ORDER BY id DESC LIMIT 1");
+            $existingStmt->execute([$branchId]);
+            $existingShift = $existingStmt->fetch(PDO::FETCH_ASSOC);
+            if ($existingShift) {
+                $isStale = substr((string)$existingShift['start_time'], 0, 10) < date('Y-m-d');
+                echo json_encode([
+                    'success' => false,
+                    'requires_close' => true,
+                    'shift_id' => (int)$existingShift['id'],
+                    'stale' => $isStale,
+                    'message' => $isStale
+                        ? 'Phát hiện ca tồn đọng từ ngày trước. Vui lòng kiểm kê và kết ca cũ trước khi mở ca mới.'
+                        : 'Chi nhánh hiện đã có ca đang mở. Vui lòng tiếp tục ca hiện tại hoặc kết ca trước khi mở ca mới.'
+                ]);
+                exit;
+            }
 
-            $sql = "INSERT INTO shifts (cashier_id, shift_type, shift_name, initial_cash, start_time, status) VALUES (?, ?, ?, ?, NOW(), 'open')";
+            $sql = "INSERT INTO shifts (branch_id, user_id, cashier_id, shift_type, shift_name, initial_cash, start_time, status) VALUES (?, ?, ?, ?, ?, ?, NOW(), 'open')";
             $stmt = $db->prepare($sql);
             
-            if ($stmt->execute([$cashierId, $shiftType, $shiftName, $initialCash])) {
+            if ($stmt->execute([$branchId, (int)($_SESSION['user']['id'] ?? 0), $cashierId, $shiftType, $shiftName, $initialCash])) {
                 $shiftId = $db->lastInsertId();
                 echo json_encode([
                     'success' => true, 
@@ -473,7 +464,12 @@ class OrderController extends Controller {
 
             $loyaltySettings = $this->getLoyaltySettingsData($db);
 
-            $stmt = $db->query("SELECT * FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1");
+            $branchId = $this->getCheckoutBranchId();
+            $branchInfoStmt = $db->prepare("SELECT branch_name, address, phone FROM branches WHERE id = ? LIMIT 1");
+            $branchInfoStmt->execute([$branchId]);
+            $branchInfo = $branchInfoStmt->fetch(PDO::FETCH_ASSOC) ?: ['branch_name' => 'SMART F&B POS', 'address' => '', 'phone' => ''];
+            $stmt = $db->prepare("SELECT * FROM shifts WHERE status = 'open' AND branch_id = ? ORDER BY id DESC LIMIT 1");
+            $stmt->execute([$branchId]);
             $shift = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if ($shift) {
@@ -487,8 +483,8 @@ class OrderController extends Controller {
                     COALESCE(SUM(CASE WHEN (LOWER(payment_method) IN ('banking','bank','card')) AND order_type NOT IN ('grab','shopee') THEN final_amount ELSE 0 END), 0) as total_bank_sales,
                     COALESCE(SUM(CASE WHEN order_type IN ('grab','shopee') OR LOWER(payment_method) = 'app' THEN final_amount ELSE 0 END), 0) as total_app_sales,
                     COUNT(id) as total_orders
-                    FROM orders WHERE shift_id = ? AND order_status = 'completed'");
-                $statStmt->execute([$shiftId]);
+                    FROM orders WHERE shift_id = ? AND branch_id = ? AND order_status = 'completed'");
+                $statStmt->execute([$shiftId, $branchId]);
                 $stats = $statStmt->fetch(PDO::FETCH_ASSOC);
 
                 $cupCakeStmt = $db->prepare("SELECT 
@@ -497,8 +493,8 @@ class OrderController extends Controller {
                     FROM order_details od
                     JOIN orders o ON od.order_id = o.id
                     LEFT JOIN products p ON od.product_id = p.id
-                    WHERE o.shift_id = ? AND o.order_status = 'completed'");
-                $cupCakeStmt->execute([$shiftId]);
+                    WHERE o.shift_id = ? AND o.branch_id = ? AND o.order_status = 'completed'");
+                $cupCakeStmt->execute([$shiftId, $branchId]);
                 $cupCakeStats = $cupCakeStmt->fetch(PDO::FETCH_ASSOC);
 
                 $stats['total_cups'] = (int)($cupCakeStats['total_cups'] ?? 0);
@@ -507,6 +503,8 @@ class OrderController extends Controller {
                 echo json_encode([
                     'success'          => true,
                     'has_open_shift'   => true,
+                    'is_stale_shift'   => (substr((string)$shift['start_time'], 0, 10) < date('Y-m-d')),
+                    'branch'           => $branchInfo,
                     'shift'            => $shift,
                     'stats'            => $stats,
                     'vat_percent'      => $vatPercent,
@@ -516,6 +514,7 @@ class OrderController extends Controller {
                 echo json_encode([
                     'success'          => true,
                     'has_open_shift'   => false,
+                    'branch'           => $branchInfo,
                     'vat_percent'      => $vatPercent,
                     'loyalty_settings' => $loyaltySettings
                 ]);
@@ -593,11 +592,11 @@ class OrderController extends Controller {
                         total_cups = ?, 
                         total_cakes = ?, 
                         status = 'closed' 
-                    WHERE id = ?";
+                    WHERE id = ? AND branch_id = ?";
             $stmt = $db->prepare($sql);
             $result = $stmt->execute([
                 $totalRevenue, $offlineRevenue, $onlineRevenue, $totalCashSales, $totalBankSales, $totalAppSales, $endingCashActual, 
-                $retainedCash, $varianceNote, $totalOrders, $totalCups, $totalCakes, $shiftId
+                $retainedCash, $varianceNote, $totalOrders, $totalCups, $totalCakes, $shiftId, $this->getCheckoutBranchId()
             ]);
         } else {
             $sql = "UPDATE shifts SET 
@@ -615,11 +614,11 @@ class OrderController extends Controller {
                         total_cups = ?, 
                         total_cakes = ?, 
                         status = 'closed' 
-                    WHERE status = 'open' ORDER BY id DESC LIMIT 1";
+                    WHERE status = 'open' AND branch_id = ? ORDER BY id DESC LIMIT 1";
             $stmt = $db->prepare($sql);
             $result = $stmt->execute([
                 $totalRevenue, $offlineRevenue, $onlineRevenue, $totalCashSales, $totalBankSales, $totalAppSales, $endingCashActual, 
-                $retainedCash, $varianceNote, $totalOrders, $totalCups, $totalCakes
+                $retainedCash, $varianceNote, $totalOrders, $totalCups, $totalCakes, $this->getCheckoutBranchId()
             ]);
         }
 
@@ -636,19 +635,22 @@ class OrderController extends Controller {
         try {
             $db = Database::getInstance();
             $shiftId = isset($_GET['shift_id']) ? (int)$_GET['shift_id'] : 0;
+            $branchId = $this->getCheckoutBranchId();
 
             if ($shiftId > 0) {
-                $stmt = $db->prepare("SELECT * FROM orders WHERE shift_id = ? AND order_status = 'completed' ORDER BY id DESC");
-                $stmt->execute([$shiftId]);
+                $stmt = $db->prepare("SELECT * FROM orders WHERE shift_id = ? AND branch_id = ? AND order_status = 'completed' ORDER BY id DESC");
+                $stmt->execute([$shiftId, $branchId]);
             } else {
-                $shiftStmt = $db->query("SELECT id FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1");
+                $shiftStmt = $db->prepare("SELECT id FROM shifts WHERE status = 'open' AND branch_id = ? ORDER BY id DESC LIMIT 1");
+                $shiftStmt->execute([$branchId]);
                 $openShift = $shiftStmt->fetch(PDO::FETCH_ASSOC);
 
                 if ($openShift) {
-                    $stmt = $db->prepare("SELECT * FROM orders WHERE shift_id = ? AND order_status = 'completed' ORDER BY id DESC");
-                    $stmt->execute([$openShift['id']]);
+                    $stmt = $db->prepare("SELECT * FROM orders WHERE shift_id = ? AND branch_id = ? AND order_status = 'completed' ORDER BY id DESC");
+                    $stmt->execute([$openShift['id'], $branchId]);
                 } else {
-                    $stmt = $db->query("SELECT * FROM orders WHERE DATE(created_at) = CURDATE() AND order_status = 'completed' ORDER BY id DESC");
+                    $stmt = $db->prepare("SELECT * FROM orders WHERE branch_id = ? AND DATE(created_at) = CURDATE() AND order_status = 'completed' ORDER BY id DESC");
+                    $stmt->execute([$branchId]);
                 }
             }
 
@@ -727,14 +729,22 @@ class OrderController extends Controller {
         }
 
         $db = Database::getInstance();
+        $branchId = $this->getCheckoutBranchId();
+        $tableBranch = $db->prepare("SELECT t.id FROM tables t INNER JOIN areas a ON a.id = t.area_id WHERE t.id = ? AND t.is_active = 1 AND a.status = 1 AND a.branch_id = ? LIMIT 1");
+        $tableBranch->execute([$tableId, $branchId]);
+        if ($branchId <= 0 || !$tableBranch->fetchColumn()) {
+            echo json_encode(['success' => false, 'message' => 'Bàn không thuộc chi nhánh đang thao tác.']);
+            exit;
+        }
 
         $stmtPhoneCheck = $db->prepare("SELECT r.reservation_time, t.table_name FROM reservations r 
                                         LEFT JOIN tables t ON r.table_id = t.id 
-                                        WHERE r.customer_phone = ? 
+                                        INNER JOIN areas a ON a.id = t.area_id
+                                        WHERE r.customer_phone = ? AND r.branch_id = ? AND a.branch_id = ?
                                           AND r.status IN ('confirmed', 'pending')
                                           AND ABS(TIMESTAMPDIFF(MINUTE, r.reservation_time, ?)) < 120
                                         LIMIT 1");
-        $stmtPhoneCheck->execute([$phone, $reservationTimeStr]);
+        $stmtPhoneCheck->execute([$phone, $branchId, $branchId, $reservationTimeStr]);
         $existingPhoneRes = $stmtPhoneCheck->fetch(PDO::FETCH_ASSOC);
 
         if ($existingPhoneRes) {
@@ -752,7 +762,7 @@ class OrderController extends Controller {
                        AND status IN ('confirmed', 'pending') 
                        AND ABS(TIMESTAMPDIFF(MINUTE, reservation_time, ?)) < 120";
         $stmtCheck = $db->prepare($checkSql);
-        $stmtCheck->execute([$tableId, $reservationTimeStr]);
+        $stmtCheck->execute([$tableId, $branchId, $reservationTimeStr]);
         $conflict = $stmtCheck->fetch(PDO::FETCH_ASSOC);
 
         if ($conflict) {
@@ -771,10 +781,10 @@ class OrderController extends Controller {
             if ($custRow) $customerId = (int)$custRow['id'];
         }
 
-        $sql = "INSERT INTO reservations (table_id, customer_id, customer_name, customer_phone, guest_count, reservation_time, note, status) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed')";
+        $sql = "INSERT INTO reservations (branch_id, table_id, customer_id, customer_name, customer_phone, guest_count, reservation_time, note, status) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')";
         $stmt = $db->prepare($sql);
-        $executed = $stmt->execute([$tableId, $customerId, $name, $phone, $guestCount, $reservationTimeStr, $note]);
+        $executed = $stmt->execute([$branchId, $tableId, $customerId, $name, $phone, $guestCount, $reservationTimeStr, $note]);
 
         if ($executed) {
             $resId = $db->lastInsertId();
@@ -802,8 +812,9 @@ class OrderController extends Controller {
 
         try {
             $db = Database::getInstance();
-            $stmt = $db->prepare("SELECT r.*, t.table_name FROM reservations r LEFT JOIN tables t ON r.table_id = t.id WHERE r.id = ?");
-            $stmt->execute([$reservationId]);
+            $branchId = $this->getCheckoutBranchId();
+            $stmt = $db->prepare("SELECT r.*, t.table_name FROM reservations r INNER JOIN tables t ON r.table_id = t.id INNER JOIN areas a ON a.id=t.area_id WHERE r.id = ? AND r.branch_id = ? AND a.branch_id = ?");
+            $stmt->execute([$reservationId, $branchId, $branchId]);
             $res = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if (!$res) {
@@ -811,11 +822,11 @@ class OrderController extends Controller {
                 exit;
             }
 
-            $updRes = $db->prepare("UPDATE reservations SET status = 'completed' WHERE id = ?");
-            $updRes->execute([$reservationId]);
+            $updRes = $db->prepare("UPDATE reservations SET status = 'completed' WHERE id = ? AND branch_id = ?");
+            $updRes->execute([$reservationId, $branchId]);
 
-            $updTbl = $db->prepare("UPDATE tables SET status = 1 WHERE id = ?");
-            $updTbl->execute([(int)$res['table_id']]);
+            $updTbl = $db->prepare("UPDATE tables SET status = 1 WHERE id = ? AND area_id IN (SELECT id FROM areas WHERE branch_id = ?)");
+            $updTbl->execute([(int)$res['table_id'], $branchId]);
 
             echo json_encode([
                 'success' => true,
@@ -844,31 +855,47 @@ class OrderController extends Controller {
 
         try {
             $db = Database::getInstance();
+            $branchId = $this->getCheckoutBranchId();
+            if ($branchId <= 0) {
+                echo json_encode(['success' => false, 'message' => 'Không xác định được chi nhánh đang thao tác.']);
+                exit;
+            }
             if ($reservationId > 0) {
-                $stmtGet = $db->prepare("SELECT table_id FROM reservations WHERE id = ?");
-                $stmtGet->execute([$reservationId]);
+                $stmtGet = $db->prepare("SELECT r.table_id FROM reservations r INNER JOIN tables t ON t.id = r.table_id INNER JOIN areas a ON a.id = t.area_id WHERE r.id = ? AND r.branch_id = ? AND a.branch_id = ? LIMIT 1");
+                $stmtGet->execute([$reservationId, $branchId, $branchId]);
                 $row = $stmtGet->fetch(PDO::FETCH_ASSOC);
-                if ($row) $tableId = (int)$row['table_id'];
-
-                $sql = "UPDATE reservations SET status = 'cancelled', cancel_reason = ? WHERE id = ?";
+                if (!$row) {
+                    echo json_encode(['success' => false, 'message' => 'Lịch đặt không thuộc chi nhánh đang thao tác.']);
+                    exit;
+                }
+                $tableId = (int)$row['table_id'];
+                $sql = "UPDATE reservations SET status = 'cancelled', cancel_reason = ?, cancelled_by = ? WHERE id = ? AND branch_id = ?";
                 $stmt = $db->prepare($sql);
-                $result = $stmt->execute([$reason, $reservationId]);
+                $actor = $_SESSION['user']['fullname'] ?? ($_SESSION['user']['username'] ?? 'Nhân viên');
+                $result = $stmt->execute([$reason, $actor, $reservationId, $branchId]);
             } else {
-                $sql = "UPDATE reservations SET status = 'cancelled', cancel_reason = ? WHERE table_id = ? AND status IN ('confirmed', 'pending')";
+                $tableScope = $db->prepare("SELECT t.id FROM tables t INNER JOIN areas a ON a.id = t.area_id WHERE t.id = ? AND a.branch_id = ? LIMIT 1");
+                $tableScope->execute([$tableId, $branchId]);
+                if (!$tableScope->fetchColumn()) {
+                    echo json_encode(['success' => false, 'message' => 'Bàn không thuộc chi nhánh đang thao tác.']);
+                    exit;
+                }
+                $sql = "UPDATE reservations r INNER JOIN tables t ON t.id = r.table_id INNER JOIN areas a ON a.id = t.area_id SET r.status = 'cancelled', r.cancel_reason = ?, r.cancelled_by = ? WHERE r.table_id = ? AND r.branch_id = ? AND a.branch_id = ? AND r.status IN ('confirmed', 'pending')";
                 $stmt = $db->prepare($sql);
-                $result = $stmt->execute([$reason, $tableId]);
+                $actor = $_SESSION['user']['fullname'] ?? ($_SESSION['user']['username'] ?? 'Nhân viên');
+                $result = $stmt->execute([$reason, $actor, $tableId, $branchId, $branchId]);
             }
 
             if ($tableId > 0) {
                 $stmtCheckNext = $db->prepare("SELECT COUNT(*) FROM reservations 
-                                               WHERE table_id = ? AND status IN ('confirmed', 'pending') 
+                                               WHERE table_id = ? AND branch_id = ? AND status IN ('confirmed', 'pending') 
                                                  AND TIMESTAMPDIFF(MINUTE, NOW(), reservation_time) BETWEEN -30 AND 60");
-                $stmtCheckNext->execute([$tableId]);
+                $stmtCheckNext->execute([$tableId, $branchId]);
                 $hasUpcoming = (int)$stmtCheckNext->fetchColumn() > 0;
 
                 if (!$hasUpcoming) {
-                    $stmtTable = $db->prepare("UPDATE tables SET status = 0 WHERE id = ? AND status = 2");
-                    $stmtTable->execute([$tableId]);
+                    $stmtTable = $db->prepare("UPDATE tables SET status = 0 WHERE id = ? AND status = 2 AND area_id IN (SELECT id FROM areas WHERE branch_id = ?)");
+                    $stmtTable->execute([$tableId, $branchId]);
                 }
             }
 
@@ -881,6 +908,105 @@ class OrderController extends Controller {
             echo json_encode(['success' => false, 'message' => 'Không thể hủy lịch đặt bàn. Vui lòng kiểm tra lại!']);
         }
         exit;
+    }
+
+    private function requireFloorPlanManager() {
+        if (!in_array($this->getCurrentRole(), ['admin', 'manager'], true)) {
+            $this->jsonResponse(['success' => false, 'message' => 'Chỉ Admin/Manager được cấu hình sơ đồ bàn.'], 403);
+        }
+    }
+
+    public function getFloorPlan() {
+        $this->requireFloorPlanManager();
+        $branchId = $this->getCheckoutBranchId();
+        $db = Database::getInstance();
+        $st = $db->prepare("SELECT a.id, a.area_name, a.status, COUNT(t.id) AS table_count
+                            FROM areas a LEFT JOIN tables t ON t.area_id = a.id
+                            WHERE a.branch_id = ? GROUP BY a.id ORDER BY a.id");
+        $st->execute([$branchId]);
+        $areas = $st->fetchAll(PDO::FETCH_ASSOC);
+        $tbl = $db->prepare("SELECT t.id, t.area_id, t.table_name, t.table_type, t.status, t.is_active
+                             FROM tables t INNER JOIN areas a ON a.id = t.area_id
+                             WHERE a.branch_id = ? ORDER BY a.id, t.id");
+        $tbl->execute([$branchId]);
+        $this->jsonResponse(['success' => true, 'areas' => $areas, 'tables' => $tbl->fetchAll(PDO::FETCH_ASSOC)]);
+    }
+
+    public function saveArea() {
+        $this->requireFloorPlanManager();
+        $in = json_decode(file_get_contents('php://input'), true) ?: [];
+        $id = (int)($in['id'] ?? 0); $name = trim($in['area_name'] ?? '');
+        if ($name === '') $this->jsonResponse(['success'=>false,'message'=>'Tên khu vực không được để trống.'],422);
+        $db = Database::getInstance(); $branchId = $this->getCheckoutBranchId();
+        if ($branchId <= 0) $this->jsonResponse(['success'=>false,'message'=>'Hãy chọn một chi nhánh cụ thể trước khi cấu hình sơ đồ.'],422);
+        if ($id > 0) {
+            $exists = $db->prepare("SELECT id FROM areas WHERE id = ? AND branch_id = ?");
+            $exists->execute([$id,$branchId]);
+            if (!$exists->fetchColumn()) $this->jsonResponse(['success'=>false,'message'=>'Khu vực không tồn tại hoặc không thuộc chi nhánh.'],404);
+            $q = $db->prepare("UPDATE areas SET area_name = ?, status = 1 WHERE id = ? AND branch_id = ?");
+            $q->execute([$name,$id,$branchId]);
+        } else {
+            $db->prepare("INSERT INTO areas (branch_id, area_name, status) VALUES (?, ?, 1)")->execute([$branchId,$name]);
+        }
+        $this->jsonResponse(['success'=>true,'message'=>'Đã lưu khu vực.']);
+    }
+
+    public function saveTable() {
+        $this->requireFloorPlanManager();
+        $in = json_decode(file_get_contents('php://input'), true) ?: [];
+        $id = (int)($in['id'] ?? 0); $areaId = (int)($in['area_id'] ?? 0);
+        $name = trim($in['table_name'] ?? ''); $type = $in['table_type'] ?? 'dine_in';
+        if ($areaId <= 0 || $name === '' || !in_array($type,['dine_in','takeaway','online'],true)) $this->jsonResponse(['success'=>false,'message'=>'Thông tin bàn không hợp lệ.'],422);
+        $db = Database::getInstance(); $branchId = $this->getCheckoutBranchId();
+        $area = $db->prepare("SELECT id FROM areas WHERE id = ? AND branch_id = ? AND status = 1"); $area->execute([$areaId,$branchId]);
+        if (!$area->fetchColumn()) $this->jsonResponse(['success'=>false,'message'=>'Khu vực không thuộc chi nhánh hoặc đã khóa.'],403);
+        if ($id > 0) {
+            $exists = $db->prepare("SELECT t.id FROM tables t INNER JOIN areas a ON a.id=t.area_id WHERE t.id=? AND a.branch_id=?");
+            $exists->execute([$id,$branchId]);
+            if (!$exists->fetchColumn()) $this->jsonResponse(['success'=>false,'message'=>'Không tìm thấy bàn để cập nhật.'],404);
+            $q = $db->prepare("UPDATE tables t INNER JOIN areas a ON a.id=t.area_id SET t.area_id=?, t.table_name=?, t.table_type=?, t.is_active=1 WHERE t.id=? AND a.branch_id=?");
+            $q->execute([$areaId,$name,$type,$id,$branchId]);
+        } else {
+            $db->prepare("INSERT INTO tables (area_id, table_name, table_type, status, is_active) VALUES (?, ?, ?, 0, 1)")->execute([$areaId,$name,$type]);
+        }
+        $this->jsonResponse(['success'=>true,'message'=>'Đã lưu bàn.']);
+    }
+
+    public function deleteTable() {
+        $this->requireFloorPlanManager();
+        $in = json_decode(file_get_contents('php://input'), true) ?: []; $id = (int)($in['id'] ?? 0);
+        if ($id <= 0) $this->jsonResponse(['success'=>false,'message'=>'ID bàn không hợp lệ.'],422);
+        $db = Database::getInstance(); $branchId = $this->getCheckoutBranchId();
+        $q = $db->prepare("SELECT t.id, t.status, t.active_cart_json FROM tables t INNER JOIN areas a ON a.id=t.area_id WHERE t.id=? AND a.branch_id=?"); $q->execute([$id,$branchId]);
+        $table = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$table) $this->jsonResponse(['success'=>false,'message'=>'Bàn không thuộc chi nhánh.'],404);
+        $deps = $db->prepare("SELECT (SELECT COUNT(*) FROM orders WHERE table_id=?) + (SELECT COUNT(*) FROM reservations WHERE table_id=?)"); $deps->execute([$id,$id]);
+        if ((int)$deps->fetchColumn() > 0 || (int)$table['status'] !== 0 || !empty($table['active_cart_json'])) {
+            $db->prepare("UPDATE tables SET is_active=0 WHERE id=?")->execute([$id]);
+            $this->jsonResponse(['success'=>true,'message'=>'Bàn đã có dữ liệu đơn/đặt chỗ nên được khóa thay vì xóa.']);
+        }
+        $db->prepare("DELETE FROM tables WHERE id=?")->execute([$id]);
+        $this->jsonResponse(['success'=>true,'message'=>'Đã xóa bàn.']);
+    }
+
+    public function deleteArea() {
+        $this->requireFloorPlanManager();
+        $in = json_decode(file_get_contents('php://input'), true) ?: []; $id = (int)($in['id'] ?? 0);
+        if ($id <= 0) $this->jsonResponse(['success'=>false,'message'=>'ID khu vực không hợp lệ.'],422);
+        $db = Database::getInstance(); $branchId = $this->getCheckoutBranchId();
+        $q = $db->prepare("SELECT id FROM areas WHERE id=? AND branch_id=?"); $q->execute([$id,$branchId]);
+        if (!$q->fetchColumn()) $this->jsonResponse(['success'=>false,'message'=>'Khu vực không thuộc chi nhánh.'],404);
+        $deps = $db->prepare("SELECT (SELECT COUNT(*) FROM orders o INNER JOIN tables t ON t.id=o.table_id WHERE t.area_id=?) + (SELECT COUNT(*) FROM reservations r INNER JOIN tables t ON t.id=r.table_id WHERE t.area_id=?) + (SELECT COUNT(*) FROM tables t WHERE t.area_id=? AND (t.status <> 0 OR t.active_cart_json IS NOT NULL))"); $deps->execute([$id,$id,$id]);
+        if ((int)$deps->fetchColumn() > 0) {
+            $db->beginTransaction();
+            $db->prepare("UPDATE areas SET status=0 WHERE id=?")->execute([$id]);
+            $db->prepare("UPDATE tables SET is_active=0 WHERE area_id=?")->execute([$id]);
+            $db->commit();
+            $this->jsonResponse(['success'=>true,'message'=>'Khu vực đã có dữ liệu phát sinh nên được khóa cùng các bàn thay vì xóa.']);
+        }
+        $db->prepare("DELETE FROM tables WHERE area_id=?")->execute([$id]);
+        $db->prepare("DELETE FROM areas WHERE id=?")->execute([$id]);
+        $this->jsonResponse(['success'=>true,'message'=>'Đã xóa khu vực.']);
     }
 
     public function updateTableStatus() {
@@ -902,16 +1028,22 @@ class OrderController extends Controller {
         elseif ($status === 'paid') $statusVal = 3;
 
         $db = Database::getInstance();
+        $branchId = $this->getCheckoutBranchId();
+        $scope = $db->prepare("SELECT t.id FROM tables t INNER JOIN areas a ON a.id=t.area_id WHERE t.id=? AND t.is_active=1 AND a.branch_id=? AND a.status=1");
+        $scope->execute([$tableId, $branchId]);
+        if (!$scope->fetchColumn()) { echo json_encode(['success'=>false,'message'=>'Bàn không thuộc chi nhánh hoặc đã bị khóa.']); exit; }
         if ($statusVal !== 1) {
-            $stmt = $db->prepare("UPDATE tables SET status = ?, active_cart_json = NULL WHERE id = ?");
+            $stmt = $db->prepare("UPDATE tables SET status = ?, active_cart_json = NULL WHERE id = ? AND area_id IN (SELECT id FROM areas WHERE branch_id = ?)");
+            $stmtParams = [$statusVal, $tableId, $branchId];
         } else {
-            $stmt = $db->prepare("UPDATE tables SET status = ? WHERE id = ?");
+            $stmt = $db->prepare("UPDATE tables SET status = ? WHERE id = ? AND area_id IN (SELECT id FROM areas WHERE branch_id = ?)");
+            $stmtParams = [$statusVal, $tableId, $branchId];
         }
 
-        if ($stmt->execute([$statusVal, $tableId])) {
+        if ($stmt->execute($stmtParams)) {
             if ($statusVal === 0) {
-                $stmtOld = $db->prepare("SELECT id FROM orders WHERE table_id = ? AND order_status = 'serving'");
-                $stmtOld->execute([$tableId]);
+                $stmtOld = $db->prepare("SELECT id FROM orders WHERE table_id = ? AND branch_id = ? AND order_status = 'serving'");
+                $stmtOld->execute([$tableId, $branchId]);
                 $oldIds = $stmtOld->fetchAll(PDO::FETCH_COLUMN);
                 if (!empty($oldIds)) {
                     $inQ = implode(',', array_map('intval', $oldIds));
@@ -943,14 +1075,18 @@ class OrderController extends Controller {
             }
 
             $db = Database::getInstance();
+            $branchId = $this->getCheckoutBranchId();
+            $tableScope = $db->prepare("SELECT t.id FROM tables t INNER JOIN areas a ON a.id=t.area_id WHERE t.id=? AND t.is_active=1 AND a.status=1 AND a.branch_id=?");
+            $tableScope->execute([$tableId, $branchId]);
+            if (!$tableScope->fetchColumn()) { echo json_encode(['success'=>false,'message'=>'Bàn không thuộc chi nhánh hoặc đã bị khóa.']); exit; }
             $statusVal = ($status === 'paid') ? 3 : (($status === 'occupied') ? 1 : 0);
             $cartJson  = !empty($items) ? json_encode($items, JSON_UNESCAPED_UNICODE) : null;
 
-            $stmt = $db->prepare("UPDATE tables SET status = ?, active_cart_json = ? WHERE id = ?");
-            $stmt->execute([$statusVal, $cartJson, $tableId]);
+            $stmt = $db->prepare("UPDATE tables SET status = ?, active_cart_json = ? WHERE id = ? AND area_id IN (SELECT id FROM areas WHERE branch_id = ?)");
+            $stmt->execute([$statusVal, $cartJson, $tableId, $branchId]);
 
-            $stmtOld = $db->prepare("SELECT id FROM orders WHERE table_id = ? AND order_status = 'serving' LIMIT 1");
-            $stmtOld->execute([$tableId]);
+            $stmtOld = $db->prepare("SELECT id FROM orders WHERE table_id = ? AND branch_id = ? AND order_status = 'serving' LIMIT 1");
+            $stmtOld->execute([$tableId, $branchId]);
             $existingServing = $stmtOld->fetch(PDO::FETCH_ASSOC);
 
             if (!empty($items) && $statusVal === 1) {
@@ -963,8 +1099,8 @@ class OrderController extends Controller {
 
                 if ($existingServing) {
                     $servingOrderId = (int)$existingServing['id'];
-                    $db->prepare("UPDATE orders SET total_amount = ?, vat_percent = ?, final_amount = ?, net_amount = ? WHERE id = ?")
-                       ->execute([$subTotal, $vatPct, $finalAmt, $finalAmt, $servingOrderId]);
+                    $db->prepare("UPDATE orders SET total_amount = ?, vat_percent = ?, final_amount = ?, net_amount = ? WHERE id = ? AND branch_id = ?")
+                       ->execute([$subTotal, $vatPct, $finalAmt, $finalAmt, $servingOrderId, $branchId]);
                     $db->prepare("DELETE FROM order_details WHERE order_id = ?")->execute([$servingOrderId]);
                 } else {
                     $orderCode = 'HD' . time();
@@ -973,9 +1109,9 @@ class OrderController extends Controller {
                         ['time' => date('H:i'), 'actor' => $staffName, 'action' => 'Mở bàn & gửi phiếu chế biến xuống bếp']
                     ], JSON_UNESCAPED_UNICODE);
 
-                    $stmtIns = $db->prepare("INSERT INTO orders (shift_id, table_id, order_type, order_code, user_id, total_amount, vat_percent, final_amount, net_amount, payment_method, order_status, audit_log)
-                                             VALUES (?, ?, 'dine_in', ?, ?, ?, ?, ?, ?, 'cash', 'serving', ?)");
-                    $stmtIns->execute([$shiftId, $tableId, $orderCode, $userId, $subTotal, $vatPct, $finalAmt, $finalAmt, $auditJson]);
+                    $stmtIns = $db->prepare("INSERT INTO orders (branch_id, shift_id, table_id, order_type, order_code, user_id, total_amount, vat_percent, final_amount, net_amount, payment_method, order_status, audit_log)
+                                             VALUES (?, ?, ?, 'dine_in', ?, ?, ?, ?, ?, ?, 'cash', 'serving', ?)");
+                    $stmtIns->execute([$branchId, $shiftId, $tableId, $orderCode, $userId, $subTotal, $vatPct, $finalAmt, $finalAmt, $auditJson]);
                     $servingOrderId = (int)$db->lastInsertId();
                 }
 
@@ -998,7 +1134,7 @@ class OrderController extends Controller {
             } elseif ($existingServing && empty($items)) {
                 $sid = (int)$existingServing['id'];
                 $db->prepare("DELETE FROM order_details WHERE order_id = ?")->execute([$sid]);
-                $db->prepare("DELETE FROM orders WHERE id = ?")->execute([$sid]);
+                $db->prepare("DELETE FROM orders WHERE id = ? AND branch_id = ?")->execute([$sid, $branchId]);
             }
 
             echo json_encode(['success' => true]);
@@ -1013,7 +1149,9 @@ class OrderController extends Controller {
         header('Content-Type: application/json');
         try {
             $db = Database::getInstance();
-            $stmt = $db->query("SELECT id, status, active_cart_json FROM tables WHERE table_type = 'dine_in'");
+            $branchId = $this->getCheckoutBranchId();
+            $stmt = $db->prepare("SELECT t.id, t.status, t.active_cart_json FROM tables t INNER JOIN areas a ON a.id=t.area_id WHERE t.table_type = 'dine_in' AND t.is_active=1 AND a.status=1 AND a.branch_id = ?");
+            $stmt->execute([$branchId]);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             $result = [];
@@ -1038,15 +1176,18 @@ class OrderController extends Controller {
         header('Content-Type: application/json');
         try {
             $db = Database::getInstance();
+            $branchId = $this->getCheckoutBranchId();
+            if ($branchId <= 0) throw new RuntimeException('Không xác định được chi nhánh hiện tại.');
 
-            $stmtTables = $db->query("SELECT t.id as table_id, t.table_name, t.status as table_status, a.area_name
+            $stmtTables = $db->prepare("SELECT t.id as table_id, t.table_name, t.status as table_status, a.area_name
                                       FROM tables t
-                                      LEFT JOIN areas a ON t.area_id = a.id
-                                      WHERE t.table_type = 'dine_in'
+                                      INNER JOIN areas a ON t.area_id = a.id
+                                      WHERE t.table_type = 'dine_in' AND t.is_active = 1 AND a.branch_id = ?
                                       ORDER BY t.id ASC");
+            $stmtTables->execute([$branchId]);
             $tables = $stmtTables->fetchAll(PDO::FETCH_ASSOC);
 
-            $stmtRes = $db->query("SELECT r.id as reservation_id, r.table_id, t.table_name, a.area_name,
+            $stmtRes = $db->prepare("SELECT r.id as reservation_id, r.table_id, t.table_name, a.area_name,
                                           r.customer_id, r.customer_name, r.customer_phone, r.guest_count,
                                           DATE_FORMAT(r.reservation_time, '%Y-%m-%d %H:%i:%s') as reservation_time, 
                                           r.note, r.status,
@@ -1054,8 +1195,9 @@ class OrderController extends Controller {
                                    FROM reservations r
                                    INNER JOIN tables t ON r.table_id = t.id
                                    LEFT JOIN areas a ON t.area_id = a.id
-                                   WHERE r.status IN ('confirmed', 'pending')
+                                   WHERE r.status IN ('confirmed', 'pending') AND r.branch_id = ? AND a.branch_id = ?
                                    ORDER BY r.reservation_time ASC");
+            $stmtRes->execute([$branchId, $branchId]);
             $allReservations = $stmtRes->fetchAll(PDO::FETCH_ASSOC);
 
             $resByTable = [];
@@ -1073,12 +1215,12 @@ class OrderController extends Controller {
                 if (!in_array((int)$tbl['table_status'], [1, 3], true)) {
                     if ($nextRes && (int)$nextRes['mins_until'] <= 60 && (int)$nextRes['mins_until'] >= -30) {
                         if ((int)$tbl['table_status'] !== 2) {
-                            $db->prepare("UPDATE tables SET status = 2 WHERE id = ?")->execute([$tid]);
+                            $db->prepare("UPDATE tables SET status = 2 WHERE id = ? AND area_id IN (SELECT id FROM areas WHERE branch_id = ?)")->execute([$tid, $branchId]);
                             $tbl['table_status'] = 2;
                         }
                     } else {
                         if ((int)$tbl['table_status'] === 2) {
-                            $db->prepare("UPDATE tables SET status = 0 WHERE id = ?")->execute([$tid]);
+                            $db->prepare("UPDATE tables SET status = 0 WHERE id = ? AND area_id IN (SELECT id FROM areas WHERE branch_id = ?)")->execute([$tid, $branchId]);
                             $tbl['table_status'] = 0;
                         }
                     }
@@ -1114,15 +1256,23 @@ class OrderController extends Controller {
             }
 
             $db = Database::getInstance();
+            $branchId = $this->getCheckoutBranchId();
+            $tableBranch = $db->prepare("SELECT t.id FROM tables t INNER JOIN areas a ON a.id = t.area_id WHERE t.id = ? AND t.is_active = 1 AND a.status = 1 AND a.branch_id = ? LIMIT 1");
+            $tableBranch->execute([$tableId, $branchId]);
+            if (!$tableBranch->fetchColumn()) {
+                echo json_encode(['success' => false, 'message' => 'Bàn không thuộc chi nhánh đang thao tác.']);
+                exit;
+            }
 
             $stmtDupPhone = $db->prepare("SELECT r.id, r.reservation_time, t.table_name 
                                           FROM reservations r
                                           LEFT JOIN tables t ON r.table_id = t.id
-                                          WHERE r.customer_phone = ? 
+                                          INNER JOIN areas a ON a.id = t.area_id
+                                          WHERE r.customer_phone = ? AND r.branch_id = ? AND a.branch_id = ?
                                             AND r.status IN ('confirmed', 'pending')
                                             AND r.reservation_time >= DATE_SUB(NOW(), INTERVAL 30 MINUTE)
                                           LIMIT 1");
-            $stmtDupPhone->execute([$customerPhone]);
+            $stmtDupPhone->execute([$customerPhone, $branchId, $branchId]);
             $existingPhoneRes = $stmtDupPhone->fetch(PDO::FETCH_ASSOC);
 
             if ($existingPhoneRes) {
@@ -1137,11 +1287,11 @@ class OrderController extends Controller {
 
             $stmtConflict = $db->prepare("SELECT customer_name, reservation_time 
                                           FROM reservations 
-                                          WHERE table_id = ? 
+                                          WHERE table_id = ? AND branch_id = ?
                                             AND status IN ('confirmed', 'pending')
                                             AND ABS(TIMESTAMPDIFF(MINUTE, reservation_time, ?)) < 90
                                           LIMIT 1");
-            $stmtConflict->execute([$tableId, $reservationTime]);
+            $stmtConflict->execute([$tableId, $branchId, $reservationTime]);
             $conflict = $stmtConflict->fetch(PDO::FETCH_ASSOC);
 
             if ($conflict) {
@@ -1157,9 +1307,9 @@ class OrderController extends Controller {
             $stmtCus->execute([$customerPhone]);
             $customerId = $stmtCus->fetchColumn() ?: null;
 
-            $stmt = $db->prepare("INSERT INTO reservations (table_id, customer_id, customer_name, customer_phone, guest_count, reservation_time, note, status) 
-                                  VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed')");
-            $stmt->execute([$tableId, $customerId, $customerName, $customerPhone, $guestCount, $reservationTime, $note]);
+            $stmt = $db->prepare("INSERT INTO reservations (branch_id, table_id, customer_id, customer_name, customer_phone, guest_count, reservation_time, note, status) 
+                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')");
+            $stmt->execute([$branchId, $tableId, $customerId, $customerName, $customerPhone, $guestCount, $reservationTime, $note]);
             $newResId = $db->lastInsertId();
 
             echo json_encode([

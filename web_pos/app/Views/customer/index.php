@@ -610,6 +610,18 @@ $canAdmin = $isAdmin ?? true;
     </div>
 </div>
 
+<div class="bg-white border rounded-4 shadow-sm overflow-hidden mt-4">
+    <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div><h6 class="fw-bold mb-1"><i class="fa-solid fa-calendar-check text-primary me-2"></i>Lịch Đặt Bàn & Lịch Sử Hủy</h6>
+        <small class="text-muted">Đồng bộ từ POS theo chi nhánh đang chọn; lưu cả trạng thái hoàn tất và lý do hủy.</small></div>
+        <button class="btn btn-outline-primary btn-sm rounded-3 fw-bold" type="button" onclick="loadCrmReservations()"><i class="fa-solid fa-rotate me-1"></i>Làm mới</button>
+    </div>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0" style="font-size:13px">
+        <thead class="table-light"><tr><th>Thời gian hẹn</th><th>Chi nhánh / Khu vực / Bàn</th><th>Khách hàng</th><th class="text-center">Số khách</th><th class="text-center">Trạng thái</th><th>Lý do hủy / Ghi chú</th></tr></thead>
+        <tbody id="crm-reservations-tbody"><tr><td colspan="6" class="text-center py-4 text-muted">Đang tải lịch đặt bàn...</td></tr></tbody>
+    </table></div>
+</div>
+
 <script>const CRM_BASE_URL = "<?= BASE_URL ?>";</script>
 <script src="<?= BASE_URL ?>/js/customer.js?v=<?= time() ?>"></script>
 <?php require_once '../app/views/layouts/footer.php'; ?>

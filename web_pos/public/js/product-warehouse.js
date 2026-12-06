@@ -49,13 +49,22 @@ document.addEventListener("DOMContentLoaded", function () {
         `;
     }
 
-    // Tự động ẩn flash alert sau 3 giây
+    // Tự động ẩn flash alert: thành công 4.5 giây, cảnh báo/lỗi 8 giây; tạm dừng khi rê chuột.
     document.querySelectorAll('.flash-alert').forEach(alert => {
-        setTimeout(() => {
+        const delay = alert.classList.contains('alert-danger') || alert.classList.contains('alert-warning') ? 8000 : 4500;
+        let timer = setTimeout(() => {
             alert.style.transition = "opacity 0.5s ease";
             alert.style.opacity = "0";
             setTimeout(() => alert.remove(), 500);
-        }, 3000);
+        }, delay);
+        alert.addEventListener('mouseenter', () => { clearTimeout(timer); });
+        alert.addEventListener('mouseleave', () => {
+            if (alert.style.opacity !== '0') timer = setTimeout(() => {
+                alert.style.transition = "opacity 0.5s ease";
+                alert.style.opacity = "0";
+                setTimeout(() => alert.remove(), 500);
+            }, delay);
+        });
     });
 
     // =========================================================================
@@ -362,13 +371,20 @@ document.addEventListener("DOMContentLoaded", function () {
                            </div>`
                         : '<span class="text-muted small">--</span>';
 
+                    const branchBadge = (!Number(window.POS_BRANCH_ID) && b.branch_name)
+                        ? `<div class="mt-1"><span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 10.5px;"><i class="fa-solid fa-store me-1"></i>${escapeHtml(b.branch_name)}</span></div>`
+                        : '';
+
                     return `
                         <tr class="${rem <= 0 || b.status == 0 ? 'opacity-50' : ''}">
-                            <td class="ps-3 fw-bold font-monospace">${b.batch_code}</td>
+                            <td class="ps-3">
+                                <span class="fw-bold font-monospace">${escapeHtml(b.batch_code)}</span>
+                                ${branchBadge}
+                            </td>
                             <td><span class="fw-bold text-primary">${rem.toLocaleString('vi-VN')}</span> / ${init.toLocaleString('vi-VN')} ${unit}</td>
                             <td>${expDisplay}</td>
                             <td>${statusBadge}</td>
-                            <td class="small text-muted">${b.note || '--'}</td>
+                            <td class="small text-muted">${escapeHtml(b.note || '--')}</td>
                             <td class="text-end pe-3">${actionBtns}</td>
                         </tr>
                     `;
@@ -402,7 +418,7 @@ document.addEventListener("DOMContentLoaded", function () {
                         if (disposeModal) disposeModal.hide();
                         if (r.success) {
                             showToastAlert('success', r.message);
-                            setTimeout(() => location.reload(), 800);
+                            setTimeout(() => location.reload(), 5000);
                         } else {
                             showToastAlert('danger', r.message || 'Không thể xuất hủy lô!');
                         }
@@ -437,7 +453,7 @@ document.addEventListener("DOMContentLoaded", function () {
                         if (editExpModal) editExpModal.hide();
                         if (r.success) {
                             showToastAlert('success', r.message);
-                            setTimeout(() => location.reload(), 800);
+                            setTimeout(() => location.reload(), 5000);
                         } else {
                             showToastAlert('danger', r.message || 'Không thể cập nhật HSD!');
                         }
@@ -650,14 +666,18 @@ document.addEventListener("DOMContentLoaded", function () {
                         const qtyBadge = qty > 0
                             ? `<span class="fw-bold text-success">+${qty} ${unit}</span>`
                             : (qty < 0 ? `<span class="fw-bold text-danger">${qty} ${unit}</span>` : `<span class="text-muted">0 ${unit}</span>`);
+                        const logBranchBadge = (!Number(window.POS_BRANCH_ID) && l.branch_name)
+                            ? `<span class="badge bg-light text-primary border me-1"><i class="fa-solid fa-store me-1"></i>${escapeHtml(l.branch_name)}</span>`
+                            : '';
+
                         return `
                             <tr>
                                 <td class="ps-3 text-muted text-nowrap">${l.created_at || ''}</td>
                                 <td class="text-nowrap">${typeMap[l.action_type] || l.action_type}</td>
                                 <td class="text-nowrap">${qtyBadge}</td>
                                 <td class="fw-semibold text-nowrap">${after} ${unit}</td>
-                                <td class="text-nowrap">${l.created_by || 'Hệ thống'}</td>
-                                <td class="pe-3 text-muted">${l.note || '-'}</td>
+                                <td class="text-nowrap">${escapeHtml(l.created_by || 'Hệ thống')}</td>
+                                <td class="pe-3 text-muted">${logBranchBadge}${escapeHtml(l.note || '-')}</td>
                             </tr>
                         `;
                     }).join('');

@@ -59,8 +59,21 @@
     border-radius: 12px;
     padding: 12px 16px;
 }
-/* Đảm bảo dropdown trong bảng table-responsive không bị che khuất */
+
+/* Đảm bảo dropdown trong bảng không bị che khuất */
 .table-responsive {
     overflow-x: auto;
     overflow-y: visible;
+}
+
+/* Thu gọn khoảng cách ngang trong bảng kho nguyên liệu để vừa khít màn hình laptop */
+#ingredientTable th,
+#ingredientTable td {
+    padding-left: 0.55rem;
+    padding-right: 0.55rem;
+}
+
+#ingredientTable td:first-child {
+    max-width: 210px;
+    white-space: normal;
 }

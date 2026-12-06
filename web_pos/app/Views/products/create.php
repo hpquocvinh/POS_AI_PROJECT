@@ -6,6 +6,8 @@
     $cats     = $categories ?? ($data['categories'] ?? []);
     $ingList  = $ingredients ?? ($data['ingredients'] ?? []);
     $prodList = $allProducts ?? ($data['allProducts'] ?? []);
+    $isManageStock = false;
+    $isCombo       = false;
 ?>
 
 <div id="alertContainer"></div>
@@ -112,7 +114,7 @@
                             <i class="fa-solid fa-flask text-info me-1"></i> Tự động trừ nguyên liệu khi bán
                         </div>
                     </div>
-                    
+
                     <div class="col-md-6">
                         <label class="form-label fw-semibold">Trạng thái kinh doanh</label>
                         <select name="status" class="form-select">

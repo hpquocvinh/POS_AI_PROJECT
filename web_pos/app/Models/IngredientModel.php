@@ -3,8 +3,8 @@
 class IngredientModel {
     private $db;
 
-    public function __construct($db) {
-        $this->db = $db;
+    public function __construct($db = null) {
+        $this->db = $db ?: Database::getInstance();
     }
 
     /**
@@ -24,7 +24,7 @@ class IngredientModel {
 
         $stmt = $this->db->prepare("
             SELECT COALESCE(SUM(CASE WHEN expiry_date IS NULL OR expiry_date >= CURDATE() THEN remaining_qty ELSE 0 END), 0) AS valid_qty,
-                   MIN(CASE WHEN remaining_qty > 0 AND expiry_date IS NOT NULL THEN expiry_date ELSE NULL END) AS min_expiry
+                   MIN(CASE WHEN remaining_qty > 0 AND (expiry_date IS NULL OR expiry_date >= CURDATE()) AND expiry_date IS NOT NULL THEN expiry_date ELSE NULL END) AS min_expiry
             FROM ingredient_batches
             WHERE branch_id = :b_id AND ingredient_id = :i_id AND status = 1
         ");
@@ -80,7 +80,7 @@ class IngredientModel {
                     LEFT JOIN categories c ON c.id = i.category_id
                     LEFT JOIN branch_ingredient_stocks bis 
                         ON bis.ingredient_id = i.id AND bis.branch_id = :branch_id
-                    ORDER BY (COALESCE(bis.stock_quantity, 0) <= i.min_stock) DESC, ingredient_name ASC";
+                    ORDER BY CASE WHEN COALESCE(bis.stock_quantity, 0) > 0 THEN 0 ELSE 1 END ASC, ingredient_name ASC";
             $stmt = $this->db->prepare($sql);
             $stmt->execute([
                 ':branch_id'       => $branchId,
@@ -107,7 +107,7 @@ class IngredientModel {
                     LEFT JOIN categories c ON c.id = i.category_id
                     LEFT JOIN branch_ingredient_stocks bis ON bis.ingredient_id = i.id
                     GROUP BY i.id
-                    ORDER BY ingredient_name ASC";
+                    ORDER BY CASE WHEN COALESCE(SUM(bis.stock_quantity), 0) > 0 THEN 0 ELSE 1 END ASC, ingredient_name ASC";
             $stmt = $this->db->prepare($sql);
             $stmt->execute();
         }
@@ -170,6 +170,19 @@ class IngredientModel {
         return (int)$stmt->fetchColumn() > 0;
     }
 
+    /** Kiểm tra trùng tên nguyên liệu, hỗ trợ loại trừ bản ghi đang chỉnh sửa. */
+    public function checkNameExists($name, $excludeId = null) {
+        $sql = "SELECT COUNT(*) FROM ingredients WHERE (name = :name1 OR ingredient_name = :name2)";
+        $params = [':name1' => trim($name), ':name2' => trim($name)];
+        if ($excludeId !== null) {
+            $sql .= " AND id <> :exclude_id";
+            $params[':exclude_id'] = (int)$excludeId;
+        }
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return (int)$stmt->fetchColumn() > 0;
+    }
+
     /**
      * Lấy danh sách các lô hàng FEFO của 1 nguyên liệu tại chi nhánh
      */
@@ -194,9 +207,9 @@ class IngredientModel {
     public function createBatch($branchId, $ingredientId, $batchCode, $qty, $unitCost, $expiryDate = null, $note = '') {
         $stmt = $this->db->prepare("
             INSERT INTO ingredient_batches 
-                (branch_id, ingredient_id, batch_code, initial_qty, remaining_qty, unit_cost, expiry_date, status, note, created_at)
+                (branch_id, ingredient_id, batch_code, initial_qty, remaining_qty, unit_cost, expiry_date, status, note, imported_at, received_at)
             VALUES 
-                (:b_id, :i_id, :code, :init_qty, :rem_qty, :cost, :exp, 1, :note, NOW())
+                (:b_id, :i_id, :code, :init_qty, :rem_qty, :cost, :exp, 1, :note, NOW(), NOW())
         ");
         return $stmt->execute([
             ':b_id'     => max(1, (int)$branchId),
@@ -214,44 +227,42 @@ class IngredientModel {
      * Cập nhật hạn sử dụng của một lô FEFO cụ thể và đồng bộ lại tồn kho chi nhánh
      */
     public function updateBatchExpiry($branchId, $batchId, $newExpiryDate, $updatedBy = 'Quản Trị Viên') {
-        $bId = max(1, (int)$branchId);
-        $stmt = $this->db->prepare("SELECT * FROM ingredient_batches WHERE id = :id AND branch_id = :b_id");
-        $stmt->execute([':id' => (int)$batchId, ':b_id' => $bId]);
-        $batch = $stmt->fetch(PDO::FETCH_OBJ);
-
-        if (!$batch) return false;
+        $bId = (int)$branchId;
+        if ($bId <= 0 || (int)$batchId <= 0) return ['success' => false, 'message' => 'Chi nhánh hoặc mã lô không hợp lệ!'];
 
         $expVal = !empty($newExpiryDate) ? $newExpiryDate : null;
+        if ($expVal !== null) {
+            $date = DateTime::createFromFormat('Y-m-d', $expVal);
+            if (!$date || $date->format('Y-m-d') !== $expVal) {
+                return ['success' => false, 'message' => 'Ngày hết hạn không hợp lệ!'];
+            }
+        }
 
         try {
             $this->db->beginTransaction();
+            $stmt = $this->db->prepare("SELECT * FROM ingredient_batches WHERE id = :id AND branch_id = :b_id FOR UPDATE");
+            $stmt->execute([':id' => (int)$batchId, ':b_id' => $bId]);
+            $batch = $stmt->fetch(PDO::FETCH_OBJ);
+            if (!$batch) {
+                $this->db->rollBack();
+                return ['success' => false, 'message' => 'Không tìm thấy lô hàng tại chi nhánh đang chọn!'];
+            }
 
-            $this->db->prepare("UPDATE ingredient_batches SET expiry_date = :exp WHERE id = :id")
-                     ->execute([':exp' => $expVal, ':id' => (int)$batchId]);
-
+            $this->db->prepare("UPDATE ingredient_batches SET expiry_date = :exp WHERE id = :id AND branch_id = :b_id")
+                     ->execute([':exp' => $expVal, ':id' => (int)$batchId, ':b_id' => $bId]);
             $this->syncBranchStockFromBatches($bId, (int)$batch->ingredient_id);
-
             $ing = $this->getById((int)$batch->ingredient_id, $bId);
             $curStock = (float)($ing->branch_stock_quantity ?? 0);
             $oldExpStr = $batch->expiry_date ? date('d/m/Y', strtotime($batch->expiry_date)) : 'Không HSD';
             $newExpStr = $expVal ? date('d/m/Y', strtotime($expVal)) : 'Không HSD';
-
-            $this->addLog(
-                $bId,
-                (int)$batch->ingredient_id,
-                'audit',
-                0,
-                $curStock,
-                $curStock,
-                "Cập nhật HSD lô {$batch->batch_code}: {$oldExpStr} -> {$newExpStr}",
-                $updatedBy
-            );
-
+            $this->addLog($bId, (int)$batch->ingredient_id, 'audit', 0, $curStock, $curStock,
+                "Cập nhật HSD lô {$batch->batch_code}: {$oldExpStr} -> {$newExpStr}", $updatedBy);
             $this->db->commit();
-            return true;
-        } catch (Exception $e) {
+            return ['success' => true, 'batch_code' => $batch->batch_code,
+                'ingredient_name' => $ing->ingredient_name ?? '', 'expiry_date' => $expVal];
+        } catch (Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
-            return false;
+            return ['success' => false, 'message' => 'Không thể cập nhật hạn sử dụng của lô hàng.'];
         }
     }
 
@@ -259,43 +270,45 @@ class IngredientModel {
      * Xuất hủy lô nguyên liệu hết hạn / hư hỏng và ghi nhận tổn thất
      */
     public function disposeBatch($branchId, $batchId, $reason = 'Hết hạn sử dụng', $createdBy = 'Quản Trị Viên') {
-        $bId = max(1, (int)$branchId);
-        $stmt = $this->db->prepare("SELECT * FROM ingredient_batches WHERE id = :id AND branch_id = :b_id");
-        $stmt->execute([':id' => (int)$batchId, ':b_id' => $bId]);
-        $batch = $stmt->fetch(PDO::FETCH_OBJ);
-
-        if (!$batch || (float)$batch->remaining_qty <= 0) return false;
-
-        $ing = $this->getById((int)$batch->ingredient_id, $bId);
-        $beforeQty  = (float)($ing->branch_stock_quantity ?? 0);
-        $disposed   = (float)$batch->remaining_qty;
-        $isWasValid = empty($batch->expiry_date) || $batch->expiry_date >= date('Y-m-d');
-        $afterQty   = $isWasValid ? max(0, $beforeQty - $disposed) : $beforeQty;
+        $bId = (int)$branchId;
+        if ($bId <= 0 || (int)$batchId <= 0) return ['success' => false, 'message' => 'Chi nhánh hoặc mã lô không hợp lệ!'];
 
         try {
             $this->db->beginTransaction();
+            $stmt = $this->db->prepare("SELECT * FROM ingredient_batches WHERE id = :id AND branch_id = :b_id FOR UPDATE");
+            $stmt->execute([':id' => (int)$batchId, ':b_id' => $bId]);
+            $batch = $stmt->fetch(PDO::FETCH_OBJ);
+            if (!$batch || (float)$batch->remaining_qty <= 0) {
+                $this->db->rollBack();
+                return ['success' => false, 'message' => 'Lô hàng không tồn tại hoặc không còn số lượng để xuất hủy!'];
+            }
 
-            $this->db->prepare("
-                UPDATE ingredient_batches 
-                SET remaining_qty = 0, status = 0, note = CONCAT(COALESCE(note, ''), ' | Xuất hủy: ', :reason)
-                WHERE id = :id
-            ")->execute([':reason' => $reason, ':id' => (int)$batchId]);
-
+            $ing = $this->getById((int)$batch->ingredient_id, $bId);
+            $disposed = (float)$batch->remaining_qty;
+            $lossValue = $disposed * (float)$batch->unit_cost;
+            $beforeQty = (float)($ing->branch_stock_quantity ?? 0);
+            $this->db->prepare("UPDATE ingredient_batches
+                SET remaining_qty = 0, status = 0,
+                    note = CONCAT(COALESCE(note, ''), ' | Xuất hủy: ', :reason)
+                WHERE id = :id AND branch_id = :b_id")
+                ->execute([':reason' => $reason, ':id' => (int)$batchId, ':b_id' => $bId]);
             $this->syncBranchStockFromBatches($bId, (int)$batch->ingredient_id);
-
-            $note = "Xuất hủy lô {$batch->batch_code} (" . number_format($disposed) . ") - Lý do: {$reason}";
-            $this->addLog($bId, (int)$batch->ingredient_id, 'dispose', -$disposed, $beforeQty, $afterQty, $note, $createdBy);
-
+            $afterIng = $this->getById((int)$batch->ingredient_id, $bId);
+            $afterQty = (float)($afterIng->branch_stock_quantity ?? 0);
+            $this->addLog($bId, (int)$batch->ingredient_id, 'dispose', -$disposed, $beforeQty, $afterQty,
+                "Xuất hủy lô {$batch->batch_code} (" . number_format($disposed, 3) . ") - Lý do: {$reason}", $createdBy);
             $this->db->commit();
-            return true;
-        } catch (Exception $e) {
+            return ['success' => true, 'batch_code' => $batch->batch_code,
+                'ingredient_name' => $ing->ingredient_name ?? '', 'disposed_qty' => $disposed,
+                'unit' => $ing->unit ?? '', 'loss_value' => $lossValue];
+        } catch (Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
-            return false;
+            return ['success' => false, 'message' => 'Không thể xuất hủy lô hàng.'];
         }
     }
 
     /**
-     * Ghi nhận lịch sử biến động thẻ kho tại chi nhánh
+     * Xuất trừ nguyên liệu tự động theo FEFO (CHỈ TRỪ LÔ CÒN HẠN SỬ DỤNG, khóa dòng FOR UPDATE)
      */
     public function addLog($branchId, $ingredientId, $actionType, $changeQty, $beforeQty, $afterQty, $note = '', $createdBy = 'Hệ thống') {
         $bId = max(1, (int)$branchId);
@@ -318,6 +331,26 @@ class IngredientModel {
     /**
      * Lấy lịch sử thẻ kho của 1 nguyên liệu tại chi nhánh
      */
+    /** Báo cáo lô nguyên liệu FEFO theo chi nhánh; branchId=0 chỉ dùng cho Admin toàn chuỗi. */
+    public function getFefoReport($branchId = 0) {
+        $sql = "SELECT br.branch_code, br.branch_name, i.ingredient_code, i.ingredient_name, i.unit,
+                       b.batch_code, b.initial_qty, b.remaining_qty, b.unit_cost, b.expiry_date,
+                       b.imported_at, b.received_at, b.status, b.note
+                FROM ingredient_batches b
+                INNER JOIN ingredients i ON i.id = b.ingredient_id
+                INNER JOIN branches br ON br.id = b.branch_id";
+        $params = [];
+        if ((int)$branchId > 0) {
+            $sql .= " WHERE b.branch_id = ?";
+            $params[] = (int)$branchId;
+        }
+        $sql .= " ORDER BY br.id ASC, CASE WHEN b.expiry_date IS NULL THEN 1 ELSE 0 END ASC,
+                  b.expiry_date ASC, b.id ASC";
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     public function getLogsByIngredient($ingredientId, $branchId = 0, $limit = 30) {
         if ($branchId > 0) {
             $stmt = $this->db->prepare("
@@ -355,7 +388,8 @@ class IngredientModel {
         $expiryDate = !empty($data['nearest_expiry_date']) ? $data['nearest_expiry_date'] : null;
 
         $rawStock = (float)($data['stock_quantity'] ?? 0);
-        $baseStock = ($purchaseUnit !== null && $convRate > 1) ? ($rawStock * $convRate) : $rawStock;
+        // Controller đã quy đổi tồn đầu kỳ về đơn vị cơ sở trước khi gọi Model.
+        $baseStock = $rawStock;
         $costPrice = (float)($data['cost_price'] ?? 0);
         $unitCost = $costPrice / $convRate;
 
@@ -402,7 +436,10 @@ class IngredientModel {
 
             if ($baseStock > 0) {
                 $batchCode = 'LOT-' . date('ymd-His') . '-01';
-                $this->createBatch($bId, $newId, $batchCode, $baseStock, $unitCost, $expiryDate, 'Khởi tạo tồn đầu kỳ');
+                if (!$this->createBatch($bId, $newId, $batchCode, $baseStock, $unitCost, $expiryDate, 'Khởi tạo tồn đầu kỳ')) {
+                    throw new RuntimeException('Không thể tạo lô tồn đầu kỳ.');
+                }
+                $this->syncBranchStockFromBatches($bId, $newId);
                 $this->addLog($bId, $newId, 'init', $baseStock, 0, $baseStock, "Khởi tạo lô đầu kỳ {$batchCode}", $createdBy);
             }
 
@@ -437,11 +474,14 @@ class IngredientModel {
 
             $batchCode = 'LOT-' . date('ymd-His') . '-' . str_pad((string)rand(0, 99), 2, '0', STR_PAD_LEFT);
             $expVal    = !empty($expiryDate) ? $expiryDate : null;
-            $this->createBatch($bId, $id, $batchCode, $addBaseQuantity, $unitCost, $expVal, $note);
+            if (!$this->createBatch($bId, $id, $batchCode, $addBaseQuantity, $unitCost, $expVal, $note)) {
+                throw new RuntimeException('Không thể tạo lô nhập kho.');
+            }
 
             $this->syncBranchStockFromBatches($bId, $id);
 
-            $afterQty = $beforeQty + (float)$addBaseQuantity;
+            $afterIng = $this->getById($id, $bId);
+            $afterQty = (float)($afterIng->branch_stock_quantity ?? 0);
             $fullNote = "Lô {$batchCode}" . ($expVal ? " (HSD: " . date('d/m/Y', strtotime($expVal)) . ")" : "") . ($note ? " - {$note}" : "");
             $this->addLog($bId, $id, 'import', (float)$addBaseQuantity, $beforeQty, $afterQty, $fullNote, $createdBy);
 
@@ -497,12 +537,10 @@ class IngredientModel {
                 $need = round($need - $take, 4);
             }
 
-            // Nếu hết lô còn hạn mà vẫn thiếu -> trừ vào lô gần nhất hoặc tạo điều chỉnh âm để không lệch thẻ kho
-            if ($need > 0 && !empty($batches)) {
-                $lastBatch = end($batches);
-                $this->db->prepare("UPDATE ingredient_batches SET remaining_qty = remaining_qty - :rem WHERE id = :id")
-                         ->execute([':rem' => $need, ':id' => (int)$lastBatch->id]);
-                $usedBatches[] = "{$lastBatch->batch_code} (-{$need} âm)";
+            // Không cho phép bán vượt tồn: rollback toàn bộ các lô đã trừ trong lần gọi này.
+            if ($need > 0) {
+                if ($ownTx && $this->db->inTransaction()) $this->db->rollBack();
+                return false;
             }
 
             $this->syncBranchStockFromBatches($bId, $iId);
@@ -535,12 +573,16 @@ class IngredientModel {
             $this->db->beginTransaction();
 
             if ($diff < 0) {
-                $this->deductStockFEFO($bId, $id, abs($diff), 'audit', "Kiểm kê hao hụt: " . ($reason ?: 'Điều chỉnh thực tế'), $createdBy);
+                if (!$this->deductStockFEFO($bId, $id, abs($diff), 'audit', "Kiểm kê hao hụt: " . ($reason ?: 'Điều chỉnh thực tế'), $createdBy)) {
+                    throw new RuntimeException('Không đủ tồn lô hợp lệ để điều chỉnh kiểm kê.');
+                }
             } elseif ($diff > 0) {
                 $convRate = max(1, (float)($ing->conversion_rate ?? 1));
                 $unitCost = (float)$ing->cost_price / $convRate;
                 $batchCode = 'ADJ-' . date('ymd-His');
-                $this->createBatch($bId, $id, $batchCode, $diff, $unitCost, $ing->branch_nearest_expiry ?? null, 'Kiểm kê thừa kho');
+                if (!$this->createBatch($bId, $id, $batchCode, $diff, $unitCost, $ing->branch_nearest_expiry ?? null, 'Kiểm kê thừa kho')) {
+                    throw new RuntimeException('Không thể tạo lô điều chỉnh kiểm kê.');
+                }
                 $this->syncBranchStockFromBatches($bId, $id);
                 $this->addLog($bId, $id, 'audit', $diff, $beforeQty, $afterQty, "Kiểm kê thừa kho (+{$diff}): " . ($reason ?: 'Điều chỉnh thực tế'), $createdBy);
             } else {
@@ -548,8 +590,8 @@ class IngredientModel {
             }
 
             $this->db->commit();
-            return true;
-        } catch (Exception $e) {
+            return ['success' => true, 'diff' => $diff, 'before_qty' => $beforeQty, 'after_qty' => $afterQty];
+        } catch (Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
             return false;
         }
@@ -603,4 +645,19 @@ class IngredientModel {
         $stmt = $this->db->prepare("DELETE FROM ingredients WHERE id = :id");
         return $stmt->execute([':id' => (int)$id]) ? 'DELETED' : 'ERROR';
     }
+
+    // Alias tương thích cho các Controller ở bản triển khai cũ còn gọi create/update/delete.
+    // Luồng chuẩn hiện tại vẫn dùng createIngredient/updateIngredient/deleteIngredient.
+    public function create($data, $branchId = 1, $createdBy = 'Quản Trị Viên') {
+        return $this->createIngredient($data, $branchId, $createdBy);
+    }
+
+    public function update($id, $data) {
+        return $this->updateIngredient($id, $data);
+    }
+
+    public function delete($id) {
+        return $this->deleteIngredient($id);
+    }
+
 }

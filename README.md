@@ -1,103 +1,252 @@
 # SMART F&B POS & AI System
 
-Hệ thống Quản lý Bán hàng (POS) tích hợp AI hỗ trợ phân tích và dự báo nhu cầu bán hàng cho ngành F&B. Dự án được thiết kế theo kiến trúc PHP MVC và mô hình dữ liệu chuẩn 3NF.
+Hệ thống quản lý bán hàng và vận hành dành cho ngành F&B (Food & Beverage), tích hợp các nghiệp vụ quản lý bán hàng POS, sản phẩm, nguyên liệu, kho hàng, chi nhánh, nhân viên, khách hàng và báo cáo thống kê. Dự án được xây dựng với kiến trúc PHP MVC, sử dụng MySQL/MariaDB để lưu trữ dữ liệu và định hướng tích hợp AI nhằm hỗ trợ phân tích xu hướng kinh doanh, dự báo doanh số và nhu cầu nguyên liệu.
 
 ---
 
-## Công nghệ sử dụng
+## 1. Công nghệ sử dụng
 
-- **Backend:** PHP 8 (Kiến trúc MVC, Front Controller, PDO Prepared Statements)
-- **Database:** MySQL / MariaDB (Hệ thống 13 bảng chuẩn 3NF: `areas`, `categories`, `customers`, `forecast_results`, `orders`, `order_details`, `products`, `reservations`, `rewards`, `shifts`, `system_settings`, `tables`, `users`)
-- **Frontend:** Bootstrap 5, JavaScript (ES6, Fetch API), ApexCharts, FontAwesome 6
-- **AI / Forecasting Module:** Python (Prophet / Machine Learning, RESTful API)
+- **Backend:** PHP 8, kiến trúc MVC, Front Controller, PDO Prepared Statements.
+- **Database:** MySQL / MariaDB.
+- **Frontend:** HTML5, CSS3, Bootstrap 5, JavaScript ES6, Fetch API.
+- **Biểu đồ và thống kê:** ApexCharts.
+- **Icons:** Font Awesome 6.
+- **AI / Machine Learning:** Python, định hướng sử dụng Prophet và các phương pháp học máy để phân tích, dự báo.
+- **Web Server:** Apache (XAMPP / Laragon).
 
 ---
 
-## Cấu trúc dự án
+## 2. Cấu trúc dự án
 
 ```text
 POS_AI_PROJECT/
-├── ai_module/           # Phân hệ AI & Mô hình dự đoán nhu cầu bán hàng (Python)
-├── docs/                # Sơ đồ thiết kế UML (ERD 13 bảng, Use Case, Sequence...)
-└── web_pos/             # Mã nguồn Hệ thống POS (Web Application)
+├── ai_module/              # Phân hệ AI và dự báo
+├── docs/                   # Tài liệu thiết kế, sơ đồ UML, ERD
+└── web-pos/                # Mã nguồn ứng dụng POS
     ├── app/
-    │   ├── Controllers/ # Điều phối logic nghiệp vụ (Order, Product, Shift, Customer...)
-    │   ├── Core/        # Core Framework (App, Controller, Database PDO)
-    │   ├── Models/      # Tương tác Cơ sở dữ liệu MySQL
-    │   └── Views/       # Giao diện POS & Admin (Layouts, POS, Reports...)
-    ├── config/          # Cấu hình hệ thống & Kết nối CSDL pos_ai_db
-    └── public/          # Assets tĩnh (CSS, JS) & Thư mục Uploads hình ảnh
-    
-## Các phân hệ & Chức năng chính
-# 1. Phân hệ Bán hàng POS đa kênh (Multi-channel POS)
+    │   ├── Controllers/    # Xử lý nghiệp vụ hệ thống
+    │   ├── Core/           # Core Framework, Router, Controller, Database
+    │   ├── Models/         # Truy vấn và xử lý dữ liệu
+    │   └── Views/          # Giao diện POS và trang quản trị
+    ├── config/             # Cấu hình hệ thống và kết nối CSDL
+    └── public/             # Điểm truy cập, CSS, JS, hình ảnh
+```
 
-- Tại chỗ (Dine-in): Quản lý sơ đồ bàn/khu vực (Tầng 1, Tầng 2, Sân vườn), hỗ trợ gộp bàn/gộp bill, chuyển bàn linh hoạt.
+---
 
-- Mang về (Takeaway): Quản lý danh sách thẻ mang về (MV-01, MV-02...), xử lý báo xong món & rung thẻ gọi khách.
+## 3. Các phân hệ và chức năng chính
 
-- Đơn Online App (GrabFood / ShopeeFood): Tiếp nhận đơn hàng ứng dụng, quản lý mã đơn sàn, thông tin tài xế và tự động tính toán chiết khấu hoa hồng sàn (15%, 20%, 25%) để tính doanh thu thực nhận.
+### 3.1. Phân hệ bán hàng POS đa kênh
 
-# 2. Nghiệp vụ Quản lý & Vận hành POS
+Hỗ trợ quản lý và xử lý đơn hàng theo nhiều hình thức bán hàng:
 
-- Quản lý Ca & Kết ca (Shift Management): Mở ca, kiểm kê tiền mặt đầu/cuối ca, báo cáo doanh thu theo kênh (Tiền mặt, Chuyển khoản, App Online) và in phiếu kết ca.
+- **Dine-in (Tại chỗ):**
+  - Quản lý khu vực và sơ đồ bàn.
+  - Theo dõi trạng thái bàn.
+  - Hỗ trợ gộp bàn, gộp hóa đơn và chuyển bàn.
+  - Quản lý đơn hàng theo bàn.
 
-- Cấu hình Thuế VAT động: Thay đổi mức % VAT hệ thống trực tiếp trên giao diện POS và áp dụng tức thì vào hóa đơn.
+- **Takeaway (Mang về):**
+  - Quản lý đơn hàng mang về.
+  - Theo dõi trạng thái chế biến và hoàn thành món.
+  - Hỗ trợ quy trình gọi khách nhận món.
 
-- Khách hàng thân thiết (Loyalty System): Tìm kiếm khách hàng theo SĐT, tích điểm giao dịch, tự động xếp hạng thành viên (Bronze, Silver, Gold, Diamond) và áp dụng voucher/ưu đãi.
+- **Online App (Đơn hàng ứng dụng):**
+  - Hỗ trợ nghiệp vụ tiếp nhận và quản lý đơn hàng từ các nền tảng như GrabFood, ShopeeFood.
+  - Quản lý mã đơn hàng và thông tin giao nhận.
+  - Hỗ trợ xử lý chiết khấu và doanh thu thực nhận theo kênh bán hàng.
 
-- Tra cứu & In lại Hóa đơn (Reprint Bill): Truy vấn danh sách lịch sử đơn hàng trong ca trực tiếp từ MySQL.
+- **Quản lý sản phẩm trên POS:**
+  - Hiển thị sản phẩm theo danh mục.
+  - Hỗ trợ lựa chọn modifier và tùy chỉnh sản phẩm.
+  - Quản lý combo động và đồng bộ với giao diện bán hàng.
+  - Tính toán nguyên liệu dựa trên sản phẩm và các lựa chọn đi kèm.
 
-# 3. Phân hệ AI Dự báo & Báo cáo Thống kê (Đang phát triển)
+### 3.2. Quản lý sản phẩm và danh mục
 
-- Dự báo Bán hàng: Phân tích chuỗi thời gian (Time-series) dự đoán sức mua món ăn/đồ uống.
+- Quản lý thông tin sản phẩm.
+- Thêm, sửa và cập nhật danh mục sản phẩm.
+- Quản lý giá bán và thông tin hiển thị.
+- Quản lý modifier và các tùy chọn sản phẩm.
+- Quản lý combo sản phẩm.
+- Liên kết sản phẩm với nguyên liệu và công thức chế biến.
+- Kiểm soát quyền thao tác theo vai trò người dùng.
 
-- Phân tích Xu hướng: Báo cáo trực quan hóa doanh thu và gợi ý nhập nguyên liệu.
+### 3.3. Quản lý nguyên liệu và kho hàng
 
-## Hướng dẫn cài đặt & Chạy dự án
+- Quản lý danh mục nguyên liệu.
+- Theo dõi số lượng tồn kho.
+- Quản lý nhập kho và xuất kho.
+- Theo dõi thông tin lô nguyên liệu.
+- Quản lý ngày nhập và hạn sử dụng.
+- Kiểm soát nguyên liệu hết hạn.
+- Ghi nhận lịch sử biến động kho.
+- Tự động tính toán và trừ nguyên liệu theo nghiệp vụ bán hàng.
+- Hỗ trợ xử lý hoàn nguyên liệu.
+- Áp dụng nguyên tắc FEFO (First Expired, First Out), ưu tiên sử dụng nguyên liệu có hạn sử dụng gần nhất.
+- Theo dõi tồn kho và báo cáo nguyên liệu phục vụ vận hành.
 
-# 1. Yêu cầu hệ thống
-- PHP >= 8.0
+### 3.4. Quản lý chi nhánh
 
-- MySQL / MariaDB >= 10.4
+- Hỗ trợ quản lý dữ liệu vận hành theo chi nhánh.
+- Xác định ngữ cảnh chi nhánh khi thực hiện nghiệp vụ POS.
+- Hỗ trợ phân biệt dữ liệu tồn kho và hoạt động vận hành giữa các chi nhánh.
+- Tạo nền tảng cho việc quản lý tập trung toàn hệ thống.
 
-- Web Server: Apache (XAMPP / Laragon)
+### 3.5. Quản lý khu vực và bàn
 
-# 2. Các bước cài đặt
-- Clone repository: git clone https://github.com/hpquocvinh/POS_AI_PROJECT.git
-- cd POS_AI_PROJECT
+- Quản lý danh sách khu vực trong cửa hàng.
+- Thêm, sửa và xóa khu vực.
+- Quản lý danh sách bàn theo khu vực.
+- Thêm, sửa và xóa bàn.
+- Khóa và mở khóa bàn.
+- Theo dõi trạng thái bàn.
+- Kết nối thông tin bàn với đơn hàng và nghiệp vụ đặt chỗ.
 
-## Cấu hình Cơ sở dữ liệu:
+### 3.6. Quản lý khách hàng và CRM
 
-- Tạo cơ sở dữ liệu mới trong phpMyAdmin tên là pos_ai_db.
+- Quản lý thông tin khách hàng.
+- Tra cứu khách hàng theo số điện thoại.
+- Theo dõi lịch sử giao dịch.
+- Hỗ trợ quản lý khách hàng thân thiết.
+- Tích điểm và quản lý hạng thành viên.
+- Quản lý thông tin phục vụ chăm sóc khách hàng.
 
-- Import file SQL mới nhất (pos_ai_db.sql) trong thư mục docs/.
+### 3.7. Quản lý đặt bàn và đơn hàng
 
-# Cập nhật thông tin kết nối CSDL tại file web_pos/config/database.php:
-- define('DB_HOST', 'localhost');
-- define('DB_USER', 'root');
-- define('DB_PASS', '');
-- define('DB_NAME', 'pos_ai_db');
+- Tiếp nhận và quản lý thông tin đặt bàn.
+- Theo dõi trạng thái đặt chỗ.
+- Quản lý danh sách đơn hàng.
+- Theo dõi trạng thái xử lý đơn hàng.
+- Hỗ trợ quy trình yêu cầu hủy đơn.
+- Phân quyền duyệt hủy đơn cho Admin/Manager.
+- Kiểm soát thời gian và trạng thái xử lý yêu cầu hủy.
 
-## Khởi chạy ứng dụng:
+### 3.8. Quản lý ca làm việc
 
-- Trỏ Web Server đến thư mục dự án và truy cập đường dẫn:
-http://localhost/POS_AI_PROJECT/web_pos/public/pos
+- Mở ca và đóng ca.
+- Quản lý trạng thái ca làm việc.
+- Kiểm kê tiền mặt đầu ca và cuối ca.
+- Tổng hợp doanh thu theo phương thức thanh toán.
+- Theo dõi doanh thu theo từng ca.
+- Xử lý trường hợp ca chưa được kết thúc.
+- Kiểm soát điều kiện vận hành liên quan đến trạng thái ca.
 
-## Nhật ký tiến độ thực tế (Progress Log)
-Tuần 1 - 2: Khảo sát yêu cầu, thiết kế Database & Cấu trúc kiến trúc PHP MVC Core.
+### 3.9. Phân quyền và quản trị hệ thống
 
-Tuần 3: Hoàn thiện UI Màn hình POS, sơ đồ bàn/khu vực và logic nghiệp vụ phân hệ Tại chỗ.
+- Phân quyền theo vai trò người dùng.
+- Quản lý tài khoản nhân viên.
+- Phân biệt quyền thao tác giữa Admin, Manager và nhân viên.
+- Kiểm tra quyền ở phía backend.
+- Kiểm soát các thao tác thêm, sửa, xóa và phê duyệt.
+- Hạn chế truy cập các chức năng không thuộc quyền hạn.
 
-Tuần 4 (Hoàn thành):
+### 3.10. Báo cáo và thống kê
 
-## Nâng cấp CSDL MySQL pos_ai_db lên 13 bảng.
+- Thống kê doanh thu bán hàng.
+- Thống kê sản phẩm bán chạy (Best Seller).
+- Tổng hợp Top 10 sản phẩm theo dữ liệu đơn hàng.
+- Báo cáo hoạt động theo ca.
+- Báo cáo nhập, xuất và tồn kho.
+- Theo dõi biến động nguyên liệu.
+- Hỗ trợ biểu đồ trực quan hóa dữ liệu.
+- Xuất hóa đơn PDF và tra cứu thông tin đơn hàng.
 
-- Hoàn thiện UI/UX và logic nghiệp vụ phân hệ Mang về (Takeaway) & Đơn Online App (GrabFood/ShopeeFood).
+### 3.11. Cấu hình và tiện ích hệ thống
 
-- Tích hợp tính năng Cấu hình VAT động, Báo cáo ca/Kết ca và In lại hóa đơn.
+- Cấu hình kết nối cơ sở dữ liệu.
+- Quản lý cấu hình đường dẫn thông qua `BASE_URL`.
+- Hỗ trợ triển khai trong các môi trường localhost khác nhau.
+- Sử dụng PDO Prepared Statements để xử lý truy vấn cơ sở dữ liệu.
+- Cải thiện thông báo và phản hồi trong quá trình thao tác.
+- Quản lý hình ảnh và tài nguyên giao diện.
 
-- Xây dựng Backend Controller/Model (PHP MVC) cung cấp API kết nối lưu dữ liệu vĩnh viễn vào MySQL.
+---
 
-# Tuần 5 (Kế hoạch): Sửa dứt điểm logic Đặt bàn & Tích điểm đổi quà, xây dựng Phân hệ Quản lý Khách hàng, Quản lý Đơn hàng & Quản lý Danh mục.
+## 4. Phân hệ AI và phân tích dữ liệu (Đang phát triển)
 
-## 2026 Smart F&B POS & AI System. Developed by Ho Phan Quoc Vinh.
+Dự án định hướng tích hợp AI nhằm hỗ trợ người quản lý đưa ra quyết định dựa trên dữ liệu kinh doanh thực tế.
+
+**Module 1: Phân tích xu hướng và đề xuất combo**
+
+- Phân tích dữ liệu sản phẩm được mua cùng nhau.
+- Khai thác mối liên hệ giữa các sản phẩm.
+- Đề xuất combo dựa trên thuật toán Market Basket Analysis.
+- Sử dụng các chỉ số Confidence và Lift để đánh giá mức độ liên kết giữa sản phẩm.
+- Hỗ trợ nhận diện xu hướng mua hàng và cơ hội bán thêm.
+
+**Module 2: Dự báo doanh số và đề xuất nhập nguyên liệu**
+
+- Phân tích dữ liệu doanh thu và lịch sử bán hàng.
+- Dự báo nhu cầu tiêu thụ sản phẩm.
+- Ước tính nhu cầu nguyên liệu dựa trên công thức chế biến (BOM).
+- Đề xuất kế hoạch nhập nguyên liệu.
+- Đánh giá độ chính xác dự báo bằng MAPE và MAE.
+
+---
+
+## 5. Hướng dẫn cài đặt và khởi chạy
+
+### 5.1. Yêu cầu hệ thống
+
+- PHP >= 8.0.
+- MySQL / MariaDB >= 10.4.
+- Apache Web Server.
+- XAMPP hoặc Laragon.
+- Trình duyệt web hiện đại.
+
+### 5.2. Clone repository
+
+```bash
+git clone https://github.com/hpquocvinh/POS_AI_PROJECT.git
+cd POS_AI_PROJECT
+```
+
+### 5.3. Cấu hình cơ sở dữ liệu
+
+1. Khởi động Apache và MySQL.
+2. Truy cập phpMyAdmin.
+3. Tạo cơ sở dữ liệu có tên `pos_ai_db`.
+4. Import file SQL cơ sở dữ liệu tương ứng với phiên bản dự án.
+5. Cập nhật thông tin kết nối tại file cấu hình `web-pos/config/database.php`.
+
+Ví dụ cấu hình:
+
+```php
+define('DB_HOST', 'localhost');
+define('DB_USER', 'root');
+define('DB_PASS', '');
+define('DB_NAME', 'pos_ai_db');
+```
+
+Lưu ý: Tên hằng số cấu hình cần phù hợp với nội dung thực tế trong file `database.php` của source.
+
+### 5.4. Khởi chạy ứng dụng
+
+Đặt thư mục dự án trong thư mục `htdocs` của XAMPP và truy cập:
+
+```text
+http://localhost/POS_AI_PROJECT/web-pos/public/pos
+```
+
+---
+
+## 6. Định hướng phát triển tiếp theo
+
+- Hoàn thiện công thức nguyên liệu BOM cho toàn bộ sản phẩm.
+- Chuẩn hóa quản lý nguyên liệu và tồn kho riêng theo từng chi nhánh.
+- Hoàn thiện quy trình FEFO và kiểm soát hạn sử dụng.
+- Xây dựng sơ đồ bàn và khu vực riêng cho từng chi nhánh.
+- Phát triển Dashboard trung tâm tổng hợp dữ liệu toàn hệ thống.
+- Hoàn thiện hai module AI về phân tích xu hướng, đề xuất combo và dự báo nhu cầu nguyên liệu.
+- Tiếp tục kiểm thử, tối ưu hiệu năng và nâng cao tính ổn định của hệ thống.
+
+---
+
+## 7. Tác giả
+
+**SMART F&B POS & AI System**
+
+Developed by **Ho Phan Quoc Vinh**
+
+2026

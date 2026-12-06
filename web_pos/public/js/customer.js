@@ -1,6 +1,6 @@
 // public/js/customer.js - Customer & Loyalty CRM Logic
 
-const CRM_API = typeof CRM_BASE_URL !== 'undefined' ? CRM_BASE_URL : '/POS_AI_PROJECT/web_pos/public';
+const CRM_API = typeof CRM_BASE_URL !== 'undefined' ? CRM_BASE_URL : '';
 let currentRankFilter   = 'ALL';
 let customerListCache   = [];
 let rewardsListCache    = [];
@@ -58,6 +58,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     loadCustomers();
     loadLoyaltySettings();
+    loadCrmReservations();
 });
 
 function showCrmToast(message, type = 'success') {
@@ -658,4 +659,26 @@ function escapeHtml(str) {
     return String(str || '').replace(/[&<>"']/g, m => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[m]));
+}
+
+function loadCrmReservations() {
+    const tbody = document.getElementById('crm-reservations-tbody');
+    if (!tbody) return;
+    fetch(`${CRM_API}/customer/getReservations`).then(r => r.json()).then(res => {
+        if (!res.success) throw new Error(res.message || 'Không thể tải lịch đặt bàn');
+        renderReservationHistory(tbody, res.reservations || []);
+    }).catch(() => { tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">Không thể tải lịch đặt bàn.</td></tr>'; });
+}
+
+function renderReservationHistory(tbody, rows) {
+    if (!rows.length) { tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Chưa có lịch đặt bàn.</td></tr>'; return; }
+    const labels = {pending:'Chờ xác nhận', confirmed:'Đã xác nhận', completed:'Hoàn tất', cancelled:'Đã hủy'};
+    const badges = {pending:'bg-warning text-dark', confirmed:'bg-primary', completed:'bg-success', cancelled:'bg-danger'};
+    tbody.innerHTML = rows.map(r => {
+        const dt = r.reservation_time ? new Date(String(r.reservation_time).replace(' ', 'T')) : null;
+        const when = dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleString('vi-VN') : '—';
+        const location = [r.branch_name, r.area_name, r.table_name].filter(Boolean).join(' · ');
+        const reason = r.status === 'cancelled' ? (r.cancel_reason || 'Không ghi rõ lý do') : (r.note || '—');
+        return `<tr><td class="text-nowrap">${escapeHtml(when)}</td><td>${escapeHtml(location)}</td><td><strong>${escapeHtml(r.customer_name || 'Khách')}</strong><small class="d-block text-muted">${escapeHtml(r.customer_phone || '')}</small></td><td class="text-center">${Number(r.guest_count || 0)}</td><td class="text-center"><span class="badge ${badges[r.status] || 'bg-secondary'}">${labels[r.status] || escapeHtml(r.status)}</span></td><td>${escapeHtml(reason)}${r.status === 'cancelled' && r.cancelled_by ? `<small class="d-block text-muted">Người hủy: ${escapeHtml(r.cancelled_by)}</small>` : ''}</td></tr>`;
+    }).join('');
 }

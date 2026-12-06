@@ -54,7 +54,7 @@
     </div>
     <?php if ($isAdminUser): ?>
     <div class="d-flex flex-wrap gap-2">
-        <button type="button" id="btnSyncBestSeller" class="btn btn-outline-warning text-dark rounded-pill px-3 fw-bold <?= $currentTab === 'ingredients' ? 'd-none' : '' ?>" title="Tự động xếp hạng Top 10 món bán chạy 30 ngày qua vào danh mục Best Seller">
+        <button type="button" id="btnSyncBestSeller" class="btn btn-outline-warning text-dark rounded-pill px-3 fw-bold <?= $currentTab === 'ingredients' ? 'd-none' : '' ?>" title="Đồng bộ Top 10 món bán chạy 30 ngày qua riêng cho chi nhánh đang chọn">
             <i class="fa-solid fa-fire text-danger me-1"></i>Đồng Bộ Best Seller
         </button>
         <a href="<?= BASE_URL ?>/product/create" id="btnAddProductTop" class="btn btn-primary rounded-pill px-4 fw-bold <?= $currentTab === 'ingredients' ? 'd-none' : '' ?>">
@@ -152,7 +152,7 @@
                             <th class="text-center">Định mức / Tồn CN</th>
                             <th class="text-center">Công thức (BOM)</th>
                             <th class="text-center">Phục vụ tại CN</th>
-                            <th class="text-end pe-3">Thao tác</th>
+                            <th class="text-center">Thao tác</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -265,30 +265,18 @@
                                             </button>
                                         <?php endif; ?>
                                     </td>
-                                    <td class="text-end text-nowrap pe-2">
+                                    <td class="text-center text-nowrap">
                                         <?php if ($isAdminUser): ?>
-                                            <div class="btn-group btn-group-sm">
-                                                <a href="<?= BASE_URL ?>/product/edit?id=<?= $item->id ?>" class="btn btn-outline-primary rounded-start-pill px-2.5 fw-semibold">
+                                            <div class="d-inline-flex align-items-center gap-1">
+                                                <a href="<?= BASE_URL ?>/product/edit?id=<?= $item->id ?>" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
                                                     <i class="fa-solid fa-pen me-1"></i>Sửa
                                                 </a>
-                                                <button type="button" class="btn btn-outline-secondary rounded-end-pill px-2 dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false">
-                                                    <span class="visually-hidden">Thao tác khác</span>
+                                                <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-2.5 btn-delete-trigger"
+                                                        data-id="<?= $item->id ?>"
+                                                        data-name="<?= htmlspecialchars($item->product_name) ?>"
+                                                        title="Xóa món">
+                                                    <i class="fa-solid fa-trash"></i>
                                                 </button>
-                                                <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0" style="font-size: 13px;">
-                                                    <li>
-                                                        <a class="dropdown-item" href="<?= BASE_URL ?>/product/edit?id=<?= $item->id ?>">
-                                                            <i class="fa-solid fa-sliders text-primary me-2"></i>Cấu hình & Modifiers
-                                                        </a>
-                                                    </li>
-                                                    <li><hr class="dropdown-divider"></li>
-                                                    <li>
-                                                        <button type="button" class="dropdown-item text-danger btn-delete-trigger"
-                                                                data-id="<?= $item->id ?>"
-                                                                data-name="<?= htmlspecialchars($item->product_name) ?>">
-                                                            <i class="fa-solid fa-trash me-2"></i>Xóa khỏi thực đơn
-                                                        </button>
-                                                    </li>
-                                                </ul>
                                             </div>
                                         <?php else: ?>
                                             <span class="badge bg-light text-muted border"><i class="fa-solid fa-lock me-1"></i>Chỉ Admin sửa</span>
@@ -363,21 +351,25 @@
 
         <div class="card card-custom p-4">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                <span class="text-muted small">Hiển thị <strong id="ingResultCount" class="text-dark"><?= count($ingredientList) ?></strong> nguyên liệu tại chi nhánh</span>
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 w-100">
+                    <span class="text-muted small">Hiển thị <strong id="ingResultCount" class="text-dark"><?= count($ingredientList) ?></strong> nguyên liệu tại chi nhánh</span>
+                    <a class="btn btn-outline-success btn-sm rounded-pill fw-bold px-3" href="<?= BASE_URL ?>/product/exportFefoReport">
+                        <i class="fa-solid fa-file-csv me-1"></i> Xuất báo cáo FEFO
+                    </a>
+                </div>
             </div>
 
             <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0" id="ingredientTable">
+                <table class="table table-hover table-sm align-middle mb-0" id="ingredientTable">
                     <thead class="table-light text-nowrap small">
                         <tr>
-                            <th>Nguyên liệu & Mã NL</th>
+                            <th>Nguyên liệu &amp; Mã NL</th>
                             <th class="text-center">Nhóm</th>
-                            <th>Tồn khả dụng</th>
-                            <th>Báo động</th>
-                            <th>Giá nhập chuẩn</th>
+                            <th>Tồn / Định mức</th>
+                            <th>Giá nhập</th>
                             <th class="text-center">HSD Gần Nhất (FEFO)</th>
                             <th class="text-center">Tình trạng</th>
-                            <th class="text-end pe-2">Thao tác kho</th>
+                            <th class="text-center">Thao tác kho</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -420,10 +412,12 @@
                                         <span class="badge bg-light text-dark border"><?= htmlspecialchars($ing->category_name ?? 'Chưa phân nhóm') ?></span>
                                     </td>
                                     <td class="text-nowrap">
-                                        <span class="fw-bold <?= $isOut ? 'text-danger' : ($isLow ? 'text-warning-emphasis' : 'text-success') ?>">
-                                            <?= $formattedStock ?: '0' ?>
-                                        </span>
-                                        <small class="text-muted"><?= htmlspecialchars($ing->unit) ?></small>
+                                        <div>
+                                            <span class="fw-bold <?= $isOut ? 'text-danger' : ($isLow ? 'text-warning-emphasis' : 'text-success') ?>">
+                                                <?= $formattedStock ?: '0' ?>
+                                            </span>
+                                            <small class="text-muted"><?= htmlspecialchars($ing->unit) ?> (Min: <?= rtrim(rtrim(number_format($ing->min_stock, 2, '.', ','), '0'), '.') ?>)</small>
+                                        </div>
                                         <?php if ($hasConv && $validQty > 0): ?>
                                             <div class="small text-muted" style="font-size: 11px;">(~ <?= $convertedQty ?> <?= htmlspecialchars($pUnit) ?>)</div>
                                         <?php endif; ?>
@@ -433,7 +427,6 @@
                                             </div>
                                         <?php endif; ?>
                                     </td>
-                                    <td class="text-muted small text-nowrap">&le; <?= rtrim(rtrim(number_format($ing->min_stock, 2, '.', ','), '0'), '.') ?> <?= htmlspecialchars($ing->unit) ?></td>
                                     <td class="text-muted text-nowrap small">
                                         <?= number_format($ing->cost_price) ?> đ<?php if ($hasConv): ?>/<?= htmlspecialchars($pUnit) ?><?php endif; ?>
                                     </td>
@@ -463,10 +456,9 @@
                                             <span class="badge bg-success">Còn hàng</span>
                                         <?php endif; ?>
                                     </td>
-                                    <td class="text-end pe-2 text-nowrap">
-                                        <!-- Giao diện chuẩn SaaS: 1 nút chính (+ Nhập) + 1 nút Dropdown Thao tác -->
-                                        <div class="btn-group btn-group-sm">
-                                            <button type="button" class="btn btn-success rounded-start-pill px-3 fw-semibold btn-import-trigger"
+                                    <td class="text-center text-nowrap">
+                                        <div class="d-inline-flex align-items-center gap-1">
+                                            <button type="button" class="btn btn-sm btn-success rounded-pill px-2.5 fw-semibold btn-import-trigger"
                                                     data-id="<?= $ing->id ?>"
                                                     data-name="<?= htmlspecialchars($ing->ingredient_name) ?>"
                                                     data-unit="<?= htmlspecialchars($ing->unit) ?>"
@@ -477,73 +469,76 @@
                                                     title="Nhập lô mới vào kho">
                                                 <i class="fa-solid fa-plus me-1"></i>Nhập
                                             </button>
-                                            <button type="button" class="btn btn-outline-secondary rounded-end-pill px-2 dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false" title="Thao tác khác">
-                                                <span class="visually-hidden">Thao tác kho</span>
+
+                                            <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-2.5 fw-semibold btn-batches-trigger"
+                                                    data-id="<?= $ing->id ?>"
+                                                    data-name="<?= htmlspecialchars($ing->ingredient_name) ?>"
+                                                    data-unit="<?= htmlspecialchars($ing->unit) ?>"
+                                                    title="Xem các lô nhập, sửa HSD & xuất hủy">
+                                                <i class="fa-solid fa-layer-group me-1"></i>Lô FEFO
                                             </button>
-                                            <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0" style="font-size: 13px;">
-                                                <li>
-                                                    <button type="button" class="dropdown-item btn-batches-trigger"
-                                                            data-id="<?= $ing->id ?>"
-                                                            data-name="<?= htmlspecialchars($ing->ingredient_name) ?>"
-                                                            data-unit="<?= htmlspecialchars($ing->unit) ?>">
-                                                        <i class="fa-solid fa-layer-group text-primary me-2"></i>Quản lý Lô & HSD (FEFO)
-                                                    </button>
-                                                </li>
-                                                <li>
-                                                    <button type="button" class="dropdown-item btn-audit-trigger"
-                                                            data-id="<?= $ing->id ?>"
-                                                            data-name="<?= htmlspecialchars($ing->ingredient_name) ?>"
-                                                            data-unit="<?= htmlspecialchars($ing->unit) ?>"
-                                                            data-purchase-unit="<?= htmlspecialchars($pUnit) ?>"
-                                                            data-conv-rate="<?= $convRate ?>"
-                                                            data-stock="<?= $validQty ?>"
-                                                            data-stock-label="<?= $formattedStock ?: '0' ?>">
-                                                        <i class="fa-solid fa-clipboard-check text-info me-2"></i>Kiểm kê tồn thực tế
-                                                    </button>
-                                                </li>
-                                                <li>
-                                                    <button type="button" class="dropdown-item btn-logs-trigger"
-                                                            data-id="<?= $ing->id ?>"
-                                                            data-name="<?= htmlspecialchars($ing->ingredient_name) ?>"
-                                                            data-unit="<?= htmlspecialchars($ing->unit) ?>">
-                                                        <i class="fa-solid fa-clock-rotate-left text-secondary me-2"></i>Xem thẻ kho (Lịch sử)
-                                                    </button>
-                                                </li>
-                                                <?php if ($isAdminUser): ?>
-                                                    <li><hr class="dropdown-divider"></li>
+
+                                            <div class="dropdown">
+                                                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2.5 fw-semibold dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                                                    Khác
+                                                </button>
+                                                <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0" style="font-size: 13px;">
                                                     <li>
-                                                        <button type="button" class="dropdown-item btn-edit-ing-trigger"
+                                                        <button type="button" class="dropdown-item btn-audit-trigger"
                                                                 data-id="<?= $ing->id ?>"
-                                                                data-code="<?= htmlspecialchars($ing->ingredient_code) ?>"
                                                                 data-name="<?= htmlspecialchars($ing->ingredient_name) ?>"
-                                                                data-category="<?= $ing->category_id ?>"
                                                                 data-unit="<?= htmlspecialchars($ing->unit) ?>"
                                                                 data-purchase-unit="<?= htmlspecialchars($pUnit) ?>"
                                                                 data-conv-rate="<?= $convRate ?>"
-                                                                data-min="<?= (float)$ing->min_stock ?>"
-                                                                data-cost="<?= (float)$ing->cost_price ?>"
-                                                                data-expiry="<?= htmlspecialchars($nearExp ?? '') ?>">
-                                                            <i class="fa-solid fa-pen text-warning me-2"></i>Sửa thông tin nguyên liệu
+                                                                data-stock="<?= $validQty ?>"
+                                                                data-stock-label="<?= $formattedStock ?: '0' ?>">
+                                                            <i class="fa-solid fa-clipboard-check text-info me-2"></i>Kiểm kê tồn thực tế
                                                         </button>
                                                     </li>
                                                     <li>
-                                                        <button type="button" class="dropdown-item text-danger btn-delete-ing-trigger"
+                                                        <button type="button" class="dropdown-item btn-logs-trigger"
                                                                 data-id="<?= $ing->id ?>"
-                                                                data-name="<?= htmlspecialchars($ing->ingredient_name) ?>">
-                                                            <i class="fa-solid fa-trash me-2"></i>Xóa nguyên liệu
+                                                                data-name="<?= htmlspecialchars($ing->ingredient_name) ?>"
+                                                                data-unit="<?= htmlspecialchars($ing->unit) ?>">
+                                                            <i class="fa-solid fa-clock-rotate-left text-secondary me-2"></i>Xem thẻ kho (Lịch sử)
                                                         </button>
                                                     </li>
-                                                <?php endif; ?>
-                                            </ul>
+                                                    <?php if ($isAdminUser): ?>
+                                                        <li><hr class="dropdown-divider"></li>
+                                                        <li>
+                                                            <button type="button" class="dropdown-item btn-edit-ing-trigger"
+                                                                    data-id="<?= $ing->id ?>"
+                                                                    data-code="<?= htmlspecialchars($ing->ingredient_code) ?>"
+                                                                    data-name="<?= htmlspecialchars($ing->ingredient_name) ?>"
+                                                                    data-category="<?= $ing->category_id ?>"
+                                                                    data-unit="<?= htmlspecialchars($ing->unit) ?>"
+                                                                    data-purchase-unit="<?= htmlspecialchars($pUnit) ?>"
+                                                                    data-conv-rate="<?= $convRate ?>"
+                                                                    data-min="<?= (float)$ing->min_stock ?>"
+                                                                    data-cost="<?= (float)$ing->cost_price ?>"
+                                                                    data-expiry="<?= htmlspecialchars($nearExp ?? '') ?>">
+                                                                <i class="fa-solid fa-pen text-warning me-2"></i>Sửa thông tin nguyên liệu
+                                                            </button>
+                                                        </li>
+                                                        <li>
+                                                            <button type="button" class="dropdown-item text-danger btn-delete-ing-trigger"
+                                                                    data-id="<?= $ing->id ?>"
+                                                                    data-name="<?= htmlspecialchars($ing->ingredient_name) ?>">
+                                                                <i class="fa-solid fa-trash me-2"></i>Xóa nguyên liệu
+                                                            </button>
+                                                        </li>
+                                                    <?php endif; ?>
+                                                </ul>
+                                            </div>
                                         </div>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
                         <?php else: ?>
-                            <tr><td colspan="8" class="text-center py-5 text-muted">Chưa có nguyên liệu nào trong kho.</td></tr>
+                            <tr><td colspan="7" class="text-center py-5 text-muted">Chưa có nguyên liệu nào trong kho.</td></tr>
                         <?php endif; ?>
                         <tr id="ingNotFoundRow" style="display: none;">
-                            <td colspan="8" class="text-center py-5 text-muted">Không tìm thấy nguyên liệu nào phù hợp với bộ lọc!</td>
+                            <td colspan="7" class="text-center py-5 text-muted">Không tìm thấy nguyên liệu nào phù hợp với bộ lọc!</td>
                         </tr>
                     </tbody>
                 </table>

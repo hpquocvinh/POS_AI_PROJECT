@@ -2,6 +2,7 @@
 // app/Views/order_manage/index.php
 require_once __DIR__ . '/../layouts/header.php';
 $canAdmin = $isAdmin ?? true;
+$currentRole = $currentRole ?? 'admin';
 $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/public');
 ?>
 <link rel="stylesheet" href="<?= $assetBase ?>/css/order-manage.css?v=<?= time() ?>">
@@ -176,6 +177,29 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
     </div>
 </div>
 
+<div class="bg-white border rounded-4 shadow-sm overflow-hidden mt-4 mb-4">
+    <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div><h6 class="fw-bold mb-1"><i class="fa-solid fa-clipboard-check text-danger me-2"></i>Yêu Cầu Hủy Đơn</h6><small class="text-muted">Thu ngân gửi lý do; Admin/Manager phê duyệt hoặc từ chối. Đơn quá 24 giờ không được hủy.</small></div>
+        <button class="btn btn-outline-primary btn-sm rounded-3 fw-bold" type="button" onclick="loadCancelRequests()"><i class="fa-solid fa-rotate me-1"></i>Làm mới</button>
+    </div>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0" style="font-size:13px">
+        <thead class="table-light"><tr><th>Thời gian</th><th>Mã đơn</th><th>Người yêu cầu</th><th>Lý do</th><th class="text-center">Trạng thái</th><th class="text-end">Xử lý</th></tr></thead>
+        <tbody id="om-cancel-requests-tbody"><tr><td colspan="6" class="text-center py-4 text-muted">Đang tải yêu cầu...</td></tr></tbody>
+    </table></div>
+</div>
+
+<div class="bg-white border rounded-4 shadow-sm overflow-hidden mt-4 mb-4">
+    <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div><h6 class="fw-bold mb-1"><i class="fa-solid fa-calendar-check text-primary me-2"></i>Lịch Đặt Bàn & Lịch Sử Hủy</h6>
+        <small class="text-muted">Lịch tạo tại POS, check-in, hoàn tất và hủy lịch đều hiển thị tại đây.</small></div>
+        <button class="btn btn-outline-primary btn-sm rounded-3 fw-bold" type="button" onclick="loadOrderReservations()"><i class="fa-solid fa-rotate me-1"></i>Làm mới</button>
+    </div>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0" style="font-size:13px">
+        <thead class="table-light"><tr><th>Thời gian hẹn</th><th>Chi nhánh / Khu vực / Bàn</th><th>Khách hàng</th><th class="text-center">Số khách</th><th class="text-center">Trạng thái</th><th>Lý do hủy / Ghi chú</th></tr></thead>
+        <tbody id="om-reservations-tbody"><tr><td colspan="6" class="text-center py-4 text-muted">Đang tải lịch đặt bàn...</td></tr></tbody>
+    </table></div>
+</div>
+
 <!-- 4. MODAL CHI TIẾT ĐƠN HÀNG & IN LẠI HÓA ĐƠN -->
 <div class="modal fade" id="orderDetailModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
@@ -281,11 +305,9 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
 
             <div class="modal-footer border-top px-4 py-3 justify-content-between">
                 <div>
-                    <?php if ($canAdmin): ?>
                     <button type="button" class="btn btn-outline-danger fw-bold rounded-3 px-3 d-none" id="md-btn-cancel-order">
-                        <i class="fa-solid fa-ban me-1"></i> Hủy Đơn / Hoàn Tiền
+                        <i class="fa-solid fa-ban me-1"></i> <?= $canAdmin ? 'Hủy Đơn / Hoàn Tiền' : 'Yêu Cầu Hủy Đơn' ?>
                     </button>
-                    <?php endif; ?>
                 </div>
                 <div class="d-flex gap-2">
                     <button type="button" class="btn btn-light fw-semibold rounded-3" data-bs-dismiss="modal">Đóng</button>
@@ -298,20 +320,24 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
     </div>
 </div>
 
-<!-- MODAL 5: XÁC NHẬN HỦY ĐƠN / HOÀN TIỀN (CHỈ DÀNH CHO QUẢN TRỊ VIÊN) -->
+<!-- MODAL 5: XÁC NHẬN HỦY ĐƠN / HOÀN TIỀN (ADMIN / MANAGER) -->
 <div class="modal fade" id="cancelOrderModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 rounded-4 shadow-lg">
             <div class="modal-header border-bottom px-4 py-3">
                 <h6 class="modal-title fw-bold text-danger">
-                    <i class="fa-solid fa-triangle-exclamation me-2"></i>Xác Nhận Hủy Hóa Đơn & Hoàn Tiền
+                    <i class="fa-solid fa-triangle-exclamation me-2"></i><?= $canAdmin ? 'Xác Nhận Hủy Hóa Đơn & Hoàn Tiền' : 'Gửi Yêu Cầu Hủy Hóa Đơn' ?>
                 </h6>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body p-4">
                 <input type="hidden" id="cancel-order-id" value="0">
                 <div class="p-3 rounded-3 small mb-3" style="background-color: #fffbeb; border: 1px solid #fde68a; color: #92400e;">
-                    Hệ thống sẽ chuyển trạng thái hóa đơn <strong id="cancel-order-code-label"></strong> sang <strong>Đã hủy</strong>, tự động hoàn trả tồn kho nguyên liệu/sản phẩm và điều chỉnh lại điểm tích lũy của khách hàng (nếu có).
+                    <?php if ($canAdmin): ?>
+                        Hệ thống sẽ chuyển hóa đơn <strong id="cancel-order-code-label"></strong> sang <strong>Đã hủy</strong>, hoàn tồn đúng chi nhánh/lô FEFO và điều chỉnh điểm thành viên (nếu có).
+                    <?php else: ?>
+                        Yêu cầu hủy hóa đơn <strong id="cancel-order-code-label"></strong> sẽ được gửi kèm lý do để Admin/Manager xem xét. Thu ngân không trực tiếp hủy hoặc hoàn tiền.
+                    <?php endif; ?>
                 </div>
                 <label class="form-label fw-bold small">Lý do hủy hóa đơn <span class="text-danger">*</span></label>
                 <div class="d-flex flex-wrap gap-1 mb-2">
@@ -323,7 +349,7 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
             </div>
             <div class="modal-footer border-top px-4 py-3">
                 <button type="button" class="btn btn-light fw-semibold rounded-3" data-bs-dismiss="modal">Quay Lại</button>
-                <button type="button" class="btn btn-danger fw-bold rounded-3 px-4" onclick="submitCancelOrder()">Xác Nhận Hủy Đơn</button>
+                <button type="button" class="btn btn-danger fw-bold rounded-3 px-4" onclick="submitCancelOrder()"><?= $canAdmin ? 'Xác Nhận Hủy Đơn' : 'Gửi Yêu Cầu' ?></button>
             </div>
         </div>
     </div>
@@ -333,6 +359,7 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
 
 <script>
     const OM_BASE_URL = "<?= BASE_URL ?>";
+    const OM_USER_ROLE = <?= json_encode($currentRole) ?>;
     const OM_IS_ADMIN = <?= $canAdmin ? 'true' : 'false' ?>;
 </script>
 <script src="<?= $assetBase ?>/js/order-manage.js?v=<?= time() ?>"></script>

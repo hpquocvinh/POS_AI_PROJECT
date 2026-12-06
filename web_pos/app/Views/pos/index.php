@@ -18,7 +18,7 @@ if (!empty($categories)) {
     }
 }
 
-$userRole = $_SESSION['user']['role'] ?? 'cashier';
+$userRole = strtolower($_SESSION['user']['role'] ?? 'cashier');
 $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
 ?>
 
@@ -43,16 +43,6 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                         </small>
                     </div>
 
-                    <!-- ĐA CHI NHÁNH (MULTI-BRANCH) GÓC PHẢI HEADER -->
-                    <div class="branch-selector-wrap">
-                        <i class="bi bi-shop text-primary"></i>
-                        <select id="pos-branch-select" onchange="switchBranch(this.value)" title="Chọn chi nhánh hoạt động">
-                            <option value="CN01">CN Bình Thạnh (Trụ sở)</option>
-                            <option value="CN02">CN Quận 1 (Nguyễn Huệ)</option>
-                            <option value="CN03">CN Quận 3 (Võ Văn Tần)</option>
-                            <option value="CN04">CN Thủ Đức (Võ Văn Ngân)</option>
-                        </select>
-                    </div>
                 </div>
 
                 <!-- 3 TAB KÊNH BÁN HÀNG -->
@@ -108,6 +98,9 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                     </div>
 
                     <div class="d-flex flex-wrap align-items-center gap-2">
+                        <?php if (in_array(strtolower($userRole), ['admin','manager'], true)): ?>
+                        <button class="btn btn-outline-success btn-table-touch" onclick="openFloorPlanConfig()"><i class="bi bi-gear"></i> Cấu hình sơ đồ</button>
+                        <?php endif; ?>
                         <button class="btn btn-outline-primary btn-table-touch" onclick="openMergeTableModal()">
                             <i class="bi bi-arrow-merge"></i> Gộp Bàn
                         </button>
@@ -197,7 +190,6 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                 <div class="d-flex gap-2 overflow-auto py-1 category-touch-bar">
                     <button class="btn cat-btn active-cat text-nowrap" onclick="filterCategory('all', this)">Tất cả món</button>
                     <button class="btn cat-btn text-nowrap" onclick="filterCategory('bestseller', this)">Best Seller</button>
-                    <button class="btn cat-btn text-nowrap" onclick="filterCategory('combo', this)">Combo Ưu Đãi</button>
                     <?php if (!empty($categories)): ?>
                         <?php foreach ($categories as $cat): ?>
                             <button class="btn cat-btn text-nowrap" onclick="filterCategory(<?= $cat['id'] ?>, this)">
@@ -225,7 +217,8 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                         ?>
                         <div class="col-6 col-sm-4 col-md-3 product-item" 
                              data-product-id="<?= $product['id'] ?>"
-                             data-category="<?= $product['category_id'] ?>" 
+                             data-category="<?= $product['category_id'] ?>"
+                             data-bestseller="<?= in_array((int)$product['id'], $bestSellerIds ?? [], true) ? '1' : '0' ?>" 
                              data-name="<?= htmlspecialchars($pName) ?>"
                              data-price="<?= $pPrice ?>"
                              data-stock="<?= $stockQty ?>">
@@ -531,6 +524,7 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body">
+        <div id="pos-dynamic-modifier-groups"></div>
         <div id="drink-options-wrapper">
             <div class="mb-3" id="size-options-container">
                 <label class="fw-bold text-secondary d-block mb-1" style="font-size: 12px;">CHỌN SIZE SẢN PHẨM</label>
@@ -666,6 +660,18 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
         <button class="btn btn-outline-secondary w-100 fw-bold rounded-3" data-bs-dismiss="modal">ĐÓNG</button>
     </div>
   </div>
+</div>
+
+<!-- MODAL CẤU HÌNH KHU VỰC & BÀN: ADMIN / MANAGER -->
+<div class="modal fade" id="floorPlanConfigModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg"><div class="modal-content border-0 rounded-4 shadow-lg">
+    <div class="modal-header"><h5 class="modal-title fw-bold">Cấu hình sơ đồ khu vực & bàn</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body"><div class="row g-3">
+      <div class="col-md-5"><div class="border rounded-3 p-3 h-100"><h6 class="fw-bold">Khu vực</h6><input type="hidden" id="fp-area-id"><input class="form-control mb-2" id="fp-area-name" placeholder="Tên khu vực"><div class="d-flex gap-2"><button class="btn btn-primary btn-sm" onclick="saveFloorArea()">Lưu khu vực</button><button class="btn btn-light btn-sm" onclick="resetFloorAreaForm()">Mới</button></div><div id="fp-area-list" class="mt-3 small"></div></div></div>
+      <div class="col-md-7"><div class="border rounded-3 p-3"><h6 class="fw-bold">Bàn / điểm bán</h6><input type="hidden" id="fp-table-id"><label class="small fw-semibold">Khu vực</label><select id="fp-table-area" class="form-select mb-2"></select><label class="small fw-semibold">Tên bàn</label><input class="form-control mb-2" id="fp-table-name" placeholder="VD: Bàn 01"><label class="small fw-semibold">Loại</label><select id="fp-table-type" class="form-select mb-2"><option value="dine_in">Tại chỗ</option><option value="takeaway">Mang về</option><option value="online">Đơn online</option></select><div class="d-flex gap-2"><button class="btn btn-primary btn-sm" onclick="saveFloorTable()">Lưu bàn</button><button class="btn btn-light btn-sm" onclick="resetFloorTableForm()">Mới</button></div><div id="fp-table-list" class="mt-3 small"></div></div></div>
+    </div><div id="fp-feedback" class="small mt-3" aria-live="polite"></div></div>
+    <div class="modal-footer"><button class="btn btn-light" data-bs-dismiss="modal">Đóng</button></div>
+  </div></div>
 </div>
 
 <!-- MODAL 3: GỘP BÀN & BILL -->
@@ -1066,6 +1072,7 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
         <button type="button" class="btn-close" id="shift-modal-close-btn" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body p-4">
+        <div id="shift-stale-notice" class="alert alert-danger py-2 mb-3 d-none" role="alert"></div>
         <div id="shift-open-form">
             <div class="alert alert-light border text-muted py-2 mb-3" style="font-size: 12px;">
                 <i class="bi bi-info-circle text-primary me-1"></i> Hệ thống vận hành liên tục. Vui lòng chọn Ca làm việc phù hợp, nhập số tiền thối đầu ca và mật khẩu xác thực thu ngân.
@@ -1223,7 +1230,8 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
 window.POS_CONFIG = {
     baseUrl: <?= json_encode($baseUrl) ?>,
     userRole: <?= json_encode($userRole) ?>,
-    toppingCatId: <?= json_encode($toppingCatId) ?>
+    toppingCatId: <?= json_encode($toppingCatId) ?>,
+    branchId: <?= (int)($activeBranchId ?? ($_SESSION['user']['branch_id'] ?? 1)) ?>
 };
 </script>
 <script src="<?= $baseUrl ?>/js/pos.js?v=<?= time() ?>"></script>

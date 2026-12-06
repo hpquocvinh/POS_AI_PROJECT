@@ -41,6 +41,20 @@ class ProductController extends Controller {
     /**
      * Chốt chặn chỉ cho phép Admin thực hiện các thao tác thay đổi thực đơn gốc / BOM toàn chuỗi
      */
+    private function requireManagerOrAdmin($isAjax = true) {
+        if (!in_array($this->getCurrentRole(), ['admin', 'manager'], true)) {
+            if ($isAjax) {
+                header('Content-Type: application/json; charset=utf-8');
+                http_response_code(403);
+                echo json_encode(['success'=>false,'message'=>'Chức năng chỉ dành cho Admin/Manager.'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $_SESSION['error'] = 'Bạn không có quyền thực hiện thao tác này!';
+            header('Location: ' . BASE_URL . '/pos');
+            exit;
+        }
+    }
+
     private function requireAdminOnly($isAjax = false) {
         if ($this->getCurrentRole() !== 'admin') {
             if ($isAjax) {
@@ -155,7 +169,7 @@ class ProductController extends Controller {
                 'nearest_expiry_date' => !empty($expiry_date) ? $expiry_date : null
             ];
 
-            if ($this->ingredientModel->create($data, max(1, $targetBranch), $this->getCurrentUserName())) {
+            if ($this->ingredientModel->createIngredient($data, max(1, $targetBranch), $this->getCurrentUserName())) {
                 AuditLogger::log('INVENTORY', 'CREATE_INGREDIENT', "Tạo danh mục nguyên liệu mới: {$name} ({$code})", $code, 'normal', null, max(1, $targetBranch));
                 $_SESSION['success'] = "Đã thêm nguyên liệu '{$name}' vào kho!";
             } else {
@@ -234,6 +248,28 @@ class ProductController extends Controller {
         }
     }
 
+    /** Xuất báo cáo lô FEFO theo chi nhánh đang chọn (CSV UTF-8, mở bằng Excel). */
+    public function exportFefoReport() {
+        $this->requireManagerOrAdmin(true);
+        $branchId = $this->getActiveBranchId();
+        if ($branchId <= 0 && $this->getCurrentRole() !== 'admin') {
+            http_response_code(403);
+            exit('Không có quyền xuất báo cáo toàn chuỗi.');
+        }
+        $rows = $this->ingredientModel->getFefoReport($branchId);
+        $filename = 'Bao_Cao_FEFO_' . ($branchId > 0 ? 'CN' . $branchId . '_' : 'Toan_Chuoi_') . date('Ymd_His') . '.csv';
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        $out = fopen('php://output', 'w');
+        fprintf($out, chr(0xEF) . chr(0xBB) . chr(0xBF));
+        fputcsv($out, ['Mã CN', 'Chi nhánh', 'Mã nguyên liệu', 'Nguyên liệu', 'ĐVT', 'Mã lô', 'SL nhập', 'SL còn', 'Giá nhập/ĐVT', 'Hạn sử dụng', 'Ngày nhập', 'Ngày nhận', 'Trạng thái', 'Ghi chú']);
+        foreach ($rows as $r) {
+            fputcsv($out, [$r['branch_code'], $r['branch_name'], $r['ingredient_code'], $r['ingredient_name'], $r['unit'], $r['batch_code'], $r['initial_qty'], $r['remaining_qty'], $r['unit_cost'], $r['expiry_date'], $r['imported_at'], $r['received_at'], ((int)$r['status'] === 1 ? 'Đang hoạt động' : 'Đã khóa/xuất hết'), $r['note']]);
+        }
+        fclose($out);
+        exit;
+    }
+
     /**
      * API lấy danh sách các lô nhập theo thứ tự FEFO của 1 nguyên liệu
      */
@@ -254,6 +290,7 @@ class ProductController extends Controller {
      * API Xuất hủy lô nguyên liệu hết hạn / hư hỏng + Ghi nhận Audit Log cảnh báo
      */
     public function disposeBatch() {
+        $this->requireManagerOrAdmin(true);
         header('Content-Type: application/json');
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             echo json_encode(['success' => false, 'message' => 'Invalid method']);
@@ -273,13 +310,13 @@ class ProductController extends Controller {
             exit;
         }
 
-        $res = $this->ingredientModel->disposeBatch($batchId, $reason, $this->getCurrentUserName());
-        if ($res['success']) {
+        $res = $this->ingredientModel->disposeBatch($branchId, $batchId, $reason, $this->getCurrentUserName());
+        if (is_array($res) && !empty($res['success'])) {
             $summary = "Xuất hủy lô {$res['batch_code']} ({$res['ingredient_name']}: {$res['disposed_qty']} {$res['unit']}, thiệt hại ~" . number_format($res['loss_value']) . "đ)";
             AuditLogger::log('INVENTORY', 'DISPOSE_EXPIRED_BATCH', $summary, $res['batch_code'], 'warning', ['reason' => $reason, 'loss_vnd' => $res['loss_value']], $branchId);
             echo json_encode(['success' => true, 'message' => "Đã xuất hủy thành công lô {$res['batch_code']} & ghi nhận nhật ký!"]);
         } else {
-            echo json_encode($res);
+            echo json_encode(is_array($res) ? $res : ['success' => false, 'message' => 'Không thể xuất hủy lô hàng!']);
         }
         exit;
     }
@@ -287,26 +324,28 @@ class ProductController extends Controller {
      * API cập nhật lại Hạn sử dụng (HSD) của từng lô FEFO
      */
     public function updateBatchExpiry() {
+        $this->requireManagerOrAdmin(true);
         header('Content-Type: application/json');
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             echo json_encode(['success' => false, 'message' => 'Invalid method']);
             exit;
         }
 
+        $branchId   = $this->getActiveBranchId();
         $batchId    = (int)($_POST['batch_id'] ?? 0);
         $expiryDate = trim($_POST['expiry_date'] ?? '');
-        if ($batchId <= 0) {
-            echo json_encode(['success' => false, 'message' => 'Mã lô không hợp lệ!']);
+        if ($branchId <= 0 || $batchId <= 0) {
+            echo json_encode(['success' => false, 'message' => 'Chi nhánh hoặc mã lô không hợp lệ!']);
             exit;
         }
 
-        $res = $this->ingredientModel->updateBatchExpiry($batchId, $expiryDate, $this->getCurrentUserName());
-        if (!empty($res['success'])) {
+        $res = $this->ingredientModel->updateBatchExpiry($branchId, $batchId, $expiryDate, $this->getCurrentUserName());
+        if (is_array($res) && !empty($res['success'])) {
             $expLabel = !empty($res['expiry_date']) ? date('d/m/Y', strtotime($res['expiry_date'])) : 'Không giới hạn';
-            AuditLogger::log('INVENTORY', 'UPDATE_BATCH_EXPIRY', "Cập nhật HSD lô {$res['batch_code']} ({$res['ingredient_name']}) thành {$expLabel}", $res['batch_code'], 'normal', null, $this->getActiveBranchId());
+            AuditLogger::log('INVENTORY', 'UPDATE_BATCH_EXPIRY', "Cập nhật HSD lô {$res['batch_code']} ({$res['ingredient_name']}) thành {$expLabel}", $res['batch_code'], 'normal', null, $branchId);
             echo json_encode(['success' => true, 'message' => "Đã cập nhật HSD lô {$res['batch_code']} thành {$expLabel}!"]);
         } else {
-            echo json_encode($res);
+            echo json_encode(is_array($res) ? $res : ['success' => false, 'message' => 'Không thể cập nhật hạn sử dụng!']);
         }
         exit;
     }
@@ -408,7 +447,7 @@ class ProductController extends Controller {
                 'nearest_expiry_date' => !empty($expiry_date) ? $expiry_date : null
             ];
 
-            if ($this->ingredientModel->update($id, $data)) {
+            if ($this->ingredientModel->updateIngredient($id, $data)) {
                 $this->productModel->syncProductCostsByIngredient($id);
                 AuditLogger::log('INVENTORY', 'UPDATE_INGREDIENT', "Cập nhật danh mục nguyên liệu: {$name} ({$code})", $code, 'normal');
                 $_SESSION['success'] = "Cập nhật nguyên liệu thành công!";
@@ -424,10 +463,13 @@ class ProductController extends Controller {
         $this->requireAdminOnly(false);
 
         $id = (int)($_GET['id'] ?? 0);
-        $ing = $this->ingredientModel->getById($id, 1);
-        if ($id > 0 && $this->ingredientModel->delete($id)) {
+        $ing = $id > 0 ? $this->ingredientModel->getById($id, $this->getActiveBranchId()) : null;
+        $deleteResult = $id > 0 ? $this->ingredientModel->deleteIngredient($id) : 'ERROR';
+        if ($deleteResult === 'DELETED') {
             AuditLogger::log('INVENTORY', 'DELETE_INGREDIENT', "Xóa nguyên liệu khỏi hệ thống: " . ($ing->ingredient_name ?? "ID #{$id}"), $ing->ingredient_code ?? null, 'warning');
             $_SESSION['success'] = "Đã xóa nguyên liệu khỏi kho!";
+        } elseif ($deleteResult === 'IN_USE') {
+            $_SESSION['error'] = "Không thể xóa nguyên liệu vì đang được sử dụng trong công thức BOM!";
         } else {
             $_SESSION['error'] = "Không thể xóa nguyên liệu này!";
         }
@@ -465,6 +507,7 @@ class ProductController extends Controller {
      * API bật/tắt trạng thái "Tạm hết món" tại chi nhánh (Manager & Admin đều dùng được)
      */
     public function toggleBranchStatus() {
+        $this->requireManagerOrAdmin(true);
         header('Content-Type: application/json');
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             echo json_encode(['success' => false, 'message' => 'Invalid method']);
@@ -500,6 +543,7 @@ class ProductController extends Controller {
      * API chỉnh nhanh tồn kho sản phẩm bán sẵn (manage_stock = 1) riêng cho chi nhánh đang chọn
      */
     public function updateBranchProductStock() {
+        $this->requireManagerOrAdmin(true);
         header('Content-Type: application/json');
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             echo json_encode(['success' => false, 'message' => 'Invalid method']);
@@ -536,7 +580,7 @@ class ProductController extends Controller {
     public function syncBestSeller() {
         $this->requireAdminOnly(true);
         header('Content-Type: application/json');
-        $res = $this->productModel->syncBestSellerCategory();
+        $res = $this->productModel->syncBestSellerForBranch($this->getActiveBranchId());
         if (!empty($res['success'])) {
             AuditLogger::log('PRODUCT', 'SYNC_BEST_SELLER', $res['message'], null, 'normal');
         }
@@ -886,6 +930,7 @@ class ProductController extends Controller {
     }
 
     public function getRecipe() {
+        $this->requireManagerOrAdmin(true);
         header('Content-Type: application/json');
         $productId = (int)($_GET['product_id'] ?? 0);
         if ($productId <= 0) {

@@ -175,7 +175,8 @@ if (!function_exists('isMenuActive')) {
 
 $currentUserRole = strtolower($_SESSION['user']['role'] ?? 'cashier');
 $isManagement    = in_array($currentUserRole, ['admin', 'manager'], true);
-$activeBranchId  = (int)($_SESSION['current_branch_id'] ?? ($_SESSION['user']['branch_id'] ?? 1));
+$activeBranchId  = ($currentUserRole === 'admin') ? (int)($_SESSION['current_branch_id'] ?? ($_SESSION['user']['branch_id'] ?? 1)) : (int)($_SESSION['user']['branch_id'] ?? 1);
+if (strpos($route, '/pos') === 0 && $activeBranchId <= 0) { $activeBranchId = (int)($_SESSION['user']['branch_id'] ?? 1); }
 
 $headerBranches = [];
 try {

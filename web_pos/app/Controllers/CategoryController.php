@@ -10,6 +10,7 @@ class CategoryController extends Controller {
 
     // Hiển thị danh sách Danh mục món & Nhóm nguyên liệu
     public function index() {
+        $this->requireRole(['admin', 'manager'], false);
         $categories = $this->categoryModel->getAllCategories();
         $this->view('categories/index', [
             'categories' => $categories
@@ -18,6 +19,7 @@ class CategoryController extends Controller {
 
     // Xử lý thêm mới (Submit từ Modal)
     public function store() {
+        $this->requireRole(['admin', 'manager'], false);
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $category_name = trim($_POST['category_name'] ?? '');
             $description   = trim($_POST['description'] ?? '');
@@ -56,6 +58,7 @@ class CategoryController extends Controller {
 
     // Xử lý cập nhật (Submit từ Modal Sửa)
     public function update() {
+        $this->requireRole(['admin', 'manager'], false);
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $id            = (int)($_POST['id'] ?? 0);
             $category_name = trim($_POST['category_name'] ?? '');
@@ -95,6 +98,7 @@ class CategoryController extends Controller {
 
     // Xử lý xóa danh mục
     public function delete() {
+        $this->requireRole(['admin'], false);
         $id = (int)($_GET['id'] ?? 0);
         if ($id) {
             if ($this->categoryModel->hasRelatedItems($id)) {

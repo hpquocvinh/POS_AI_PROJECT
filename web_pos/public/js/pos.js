@@ -1,12 +1,12 @@
 const POS_CFG = window.POS_CONFIG || { baseUrl: '', userRole: 'cashier', toppingCatId: null };
 const BASE_URL_JS = POS_CFG.baseUrl;
-const currentUserRole = POS_CFG.userRole;
+const currentUserRole = String(POS_CFG.userRole || 'cashier').toLowerCase();
 const DB_TOPPING_CAT_ID = POS_CFG.toppingCatId;
 
 let currentOrderType = 'dine_in';
 let onlinePlatform = 'grab';
 let currentTableId = null;
-let currentBranchId = localStorage.getItem('pos_selected_branch') || 'CN01';
+let currentBranchId = Number(POS_CFG.branchId || 1);
 
 let takeawayCounter = 1;
 let onlineGrabCounter = 101;
@@ -25,6 +25,8 @@ let cart = [];
 let selectedProductForModal = null;
 let activeModalModifiers = [];
 let isShiftOpened = false;
+let isStaleShift = false;
+let currentBranchInfo = { branch_name: 'SMART F&B POS', address: '', phone: '' };
 let isPayDirectMode = false;
 let isTableMapCollapsed = false;
 
@@ -110,15 +112,6 @@ document.addEventListener('DOMContentLoaded', function() {
     let vatElem = document.getElementById('vatSettingModal');
     if (vatElem) vatSettingModal = new bootstrap.Modal(vatElem);
 
-    let branchSelect = document.getElementById('pos-branch-select');
-    if (branchSelect) {
-        branchSelect.value = currentBranchId;
-    }
-    let globalBranchSelect = document.getElementById('global-branch-selector');
-    if (globalBranchSelect) {
-        globalBranchSelect.value = currentBranchId;
-    }
-
     restoreShiftFromSession();
     checkOpenShiftFromDB();
     restoreActiveTablesFromDB();
@@ -135,21 +128,6 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 });
-
-function switchBranch(branchId) {
-    currentBranchId = branchId;
-    localStorage.setItem('pos_selected_branch', branchId);
-    localStorage.setItem('smart_fnb_active_branch', branchId);
-
-    let branchSelect = document.getElementById('pos-branch-select');
-    let globalBranchSelect = document.getElementById('global-branch-selector');
-    if (globalBranchSelect && globalBranchSelect.value !== branchId) {
-        globalBranchSelect.value = branchId;
-    }
-
-    let branchName = branchSelect ? branchSelect.options[branchSelect.selectedIndex].text : branchId;
-    showCustomAlert(`Đã chuyển ngữ cảnh vận hành sang: ${branchName}`, "Chuyển Chi Nhánh", "info");
-}
 
 function toggleTableMapCollapse(forceState = null) {
     const bodyWrap = document.getElementById('table-map-body-collapse');
@@ -203,6 +181,7 @@ async function checkOpenShiftFromDB() {
 
     try {
         let res = await fetch(BASE_URL_JS + '/order/getShiftStatus').then(r => r.json());
+        if (res.branch) currentBranchInfo = { ...currentBranchInfo, ...res.branch };
         
         if (res.loyalty_settings) {
             posLoyaltySettings = { ...posLoyaltySettings, ...res.loyalty_settings };
@@ -217,6 +196,7 @@ async function checkOpenShiftFromDB() {
 
         if (res.success && res.has_open_shift && res.shift) {
             isShiftOpened = true;
+            isStaleShift = !!res.is_stale_shift;
             currentShiftInfo = {
                 shift_id: res.shift.id,
                 cashierId: res.shift.cashier_id || 'NV01',
@@ -244,12 +224,23 @@ async function checkOpenShiftFromDB() {
             document.getElementById('cashier-id-display').innerText = currentShiftInfo.cashierId;
             document.getElementById('right-panel-cashier').innerText = currentShiftInfo.cashierId;
 
-            checkShiftTimeoutStatus();
-        } else {
-            if (!sessionStorage.getItem('pos_active_shift')) {
-                isShiftOpened = false;
+            if (isStaleShift) {
                 openShiftModal();
+                const staleNotice = document.getElementById('shift-stale-notice');
+                if (staleNotice) {
+                    staleNotice.textContent = 'Ca làm việc này được mở từ ngày trước. Hệ thống đã khóa bán hàng mới. Vui lòng kiểm kê và kết ca tồn đọng để tiếp tục.';
+                    staleNotice.className = 'alert alert-danger py-2 mb-3';
+                }
+            } else {
+                checkShiftTimeoutStatus();
             }
+        } else {
+            // CSDL là nguồn trạng thái duy nhất: không giữ ca cũ chỉ vì sessionStorage còn dữ liệu.
+            sessionStorage.removeItem('pos_active_shift');
+            isShiftOpened = false;
+            isStaleShift = false;
+            currentShiftInfo = { shift_id: null, cashierId: '', shiftType: '', shiftName: '', initialCash: 0 };
+            openShiftModal();
         }
     } catch (err) {
         console.error("Lỗi đồng bộ ca:", err);
@@ -361,6 +352,14 @@ function fetchReservationsFromDB() {
 }
 
 function showCustomAlert(msg, title = "Thông Báo Hệ Thống", type = "danger") {
+    const shiftEl = document.getElementById('shiftModal');
+    const shiftNotice = document.getElementById('shift-stale-notice');
+    if (shiftEl && shiftEl.classList.contains('show') && shiftNotice) {
+        shiftNotice.className = `alert ${type === 'success' ? 'alert-success' : (type === 'info' ? 'alert-info' : 'alert-danger')} py-2 mb-3`;
+        shiftNotice.textContent = `${title}: ${msg}`;
+        shiftNotice.classList.remove('d-none');
+        return;
+    }
     let circle = document.getElementById('alertIconCircle');
     let icon = document.getElementById('alertIcon');
     
@@ -399,6 +398,11 @@ function removeVietnameseTones(str) {
 }
 
 function switchOrderType(type) {
+    if (isStaleShift) {
+        showCustomAlert('Ca cũ chưa được kết thúc. Vui lòng chốt ca tồn đọng trước khi bán hàng.', 'BẮT BUỘC CHỐT CA', 'danger');
+        openShiftModal();
+        return;
+    }
     if (!isShiftOpened) {
         showCustomAlert("Vui lòng mở ca làm việc trước khi thực hiện bán hàng!", "Yêu Cầu Mở Ca", "danger");
         openShiftModal();
@@ -951,16 +955,96 @@ function loadCartForCurrentTable() {
     renderCart();
 }
 
-function getAllowedModifiers(product) {
-    if (product.modifiers_config === null || product.modifiers_config === undefined) {
-        let pCat = String(product.category_id || '');
-        let isToppingOrCake = (DB_TOPPING_CAT_ID && pCat === String(DB_TOPPING_CAT_ID)) || pCat === '4' || pCat === '5';
-        return isToppingOrCake ? [] : ['size', 'sugar', 'ice', 'topping'];
+function parseProductModifierConfig(product) {
+    const raw = product?.modifiers_config;
+    if (raw === null || raw === undefined) {
+        const category = String(product?.category_id || '');
+        if ((DB_TOPPING_CAT_ID && category === String(DB_TOPPING_CAT_ID)) || category === '4' || category === '5') return [];
+        return ['size','sugar','ice','topping'].map(key => ({
+            code:key, name:({size:'Kích cỡ (Size)',sugar:'Mức đường',ice:'Mức đá',topping:'Topping đi kèm'})[key],
+            type:key==='topping'?'multi':'single', min_select:key==='topping'?0:1, max_select:key==='topping'?5:1,
+            options:({
+                size:[{label:'Size M',extra_price:0},{label:'Size L',extra_price:6000}],
+                sugar:['100% Đường','70% Đường','50% Đường','30% Đường','Không Đường'].map(label=>({label,extra_price:0})),
+                ice:['100% Đá','70% Đá','50% Đá','30% Đá','Không Đá'].map(label=>({label,extra_price:0})),
+                topping:[...document.querySelectorAll('.product-item')].filter(el => {
+                    const cat = String(el.getAttribute('data-category'));
+                    return (DB_TOPPING_CAT_ID && cat === String(DB_TOPPING_CAT_ID)) || cat === '4';
+                }).map(el => ({label:el.getAttribute('data-name') || 'Topping', extra_price:Number(el.getAttribute('data-price') || 0), max_qty:1, ingredients:[]}))
+            })[key]
+        }));
     }
-    return String(product.modifiers_config)
-        .split(',')
-        .map(s => s.trim().toLowerCase())
-        .filter(Boolean);
+    if (raw === '') return [];
+    try {
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (Array.isArray(parsed)) return parsed;
+    } catch (e) { /* Cấu hình đời cũ dạng danh sách key sẽ được xử lý tương thích bên dưới. */ }
+    return String(raw).split(',').map(key => key.trim().toLowerCase()).filter(Boolean).map(key => ({
+        code: key, name: ({size:'Kích cỡ', sugar:'Mức đường', ice:'Mức đá', topping:'Topping'})[key] || key,
+        type: key === 'topping' ? 'multi' : 'single', min_select: key === 'topping' ? 0 : 1,
+        max_select: key === 'topping' ? 5 : 1,
+        options: ( {
+            size: [{label:'Size M',extra_price:0},{label:'Size L',extra_price:6000}],
+            sugar: ['100% Đường','70% Đường','50% Đường','30% Đường','Không Đường'].map(label=>({label,extra_price:0})),
+            ice: ['100% Đá','70% Đá','50% Đá','30% Đá','Không Đá'].map(label=>({label,extra_price:0})),
+            topping: []
+        }[key] || [])
+    }));
+}
+function getAllowedModifiers(product) { return parseProductModifierConfig(product); }
+
+function renderDynamicModifierGroups(groups) {
+    const host = document.getElementById('pos-dynamic-modifier-groups');
+    if (!host) return;
+    host.innerHTML = '';
+    groups.forEach((group, gi) => {
+        const code = String(group.code || `group_${gi+1}`);
+        const type = ['single','multi','stepper'].includes(group.type) ? group.type : 'single';
+        const options = Array.isArray(group.options) ? group.options : [];
+        const wrap = document.createElement('section');
+        wrap.className = 'mb-3 p-2 border rounded-3';
+        wrap.dataset.groupCode = code;
+        const title = document.createElement('label'); title.className = 'fw-bold text-secondary d-block mb-2';
+        title.textContent = `${group.name || 'Tùy chọn'}${Number(group.min_select || 0) > 0 ? ' *' : ''}`;
+        wrap.appendChild(title);
+        const list = document.createElement('div'); list.className = 'd-flex flex-wrap gap-2';
+        options.forEach((opt, oi) => {
+            const label = String(opt.label || ''); if (!label) return;
+            const id = `pos-mod-${gi}-${oi}`;
+            const input = document.createElement('input'); input.className = 'btn-check pos-modifier-option';
+            input.type = type === 'single' ? 'radio' : 'checkbox'; input.name = `pos-mod-${gi}`; input.id = id;
+            input.value = String(oi); input.dataset.groupCode = code; input.dataset.label = label;
+            input.dataset.price = String(Number(opt.extra_price || 0)); input.dataset.type = type;
+            input.dataset.maxQty = String(Number(opt.max_qty || 1));
+            const text = document.createElement('label'); text.className = 'btn btn-sm btn-outline-dark rounded-pill'; text.htmlFor = id;
+            text.textContent = `${label}${Number(opt.extra_price || 0) ? ` (+${Number(opt.extra_price).toLocaleString('vi-VN')}đ)` : ''}`;
+            list.append(input, text);
+            if (type === 'stepper') {
+                const qty = document.createElement('input'); qty.type='number'; qty.min='1'; qty.max=String(Number(opt.max_qty || 5)); qty.value='1';
+                qty.className='form-control form-control-sm pos-modifier-qty'; qty.style.width='68px'; qty.dataset.for=id;
+                qty.disabled = true; input.addEventListener('change',()=>{qty.disabled=!input.checked;}); list.appendChild(qty);
+            }
+        });
+        wrap.appendChild(list); host.appendChild(wrap);
+        if (type === 'single' && Number(group.min_select ?? 1) > 0) wrap.querySelector('input[type=radio]')?.click();
+    });
+}
+function collectDynamicModifiers(groups) {
+    const selected = []; let extra = 0;
+    for (const group of groups) {
+        const code = String(group.code || '');
+        const nodes = [...document.querySelectorAll(`.pos-modifier-option[data-group-code="${CSS.escape(code)}"]:checked`)];
+        const min = Number(group.min_select ?? (group.type === 'single' ? 1 : 0));
+        const max = Number(group.max_select ?? (group.type === 'single' ? 1 : 5));
+        if (nodes.length < min || nodes.length > max) throw new Error(`Nhóm “${group.name}” yêu cầu chọn từ ${min} đến ${max} tùy chọn.`);
+        nodes.forEach(node => {
+            const qtyInput = document.querySelector(`.pos-modifier-qty[data-for="${CSS.escape(node.id)}"]`);
+            const qty = group.type === 'stepper' ? Math.max(1, Math.min(Number(node.dataset.maxQty || 1), Number(qtyInput?.value || 1))) : 1;
+            selected.push({group_code:code, label:node.dataset.label, qty});
+            extra += Number(node.dataset.price || 0) * qty;
+        });
+    }
+    return {selected, extra};
 }
 
 // KIỂM TRA TỒN KHO & HẠN SỬ DỤNG
@@ -1037,6 +1121,11 @@ function checkStockAndExpiryWarning(product, additionalQty = 1, onProceedCallbac
 }
 
 function handleProductClick(product) {
+    if (isStaleShift) {
+        showCustomAlert('Không thể thêm món khi ca làm việc đang tồn đọng từ ngày trước.', 'BẮT BUỘC CHỐT CA', 'danger');
+        openShiftModal();
+        return;
+    }
     if (!isShiftOpened) {
         showCustomAlert("Vui lòng mở ca làm việc trước khi thực hiện gọi món!", "Yêu Cầu Mở Ca", "danger");
         openShiftModal();
@@ -1088,46 +1177,16 @@ function handleProductClick(product) {
 
 function openProductOptionModal(product, allowedMods) {
     selectedProductForModal = product;
-    activeModalModifiers = allowedMods || getAllowedModifiers(product);
+    activeModalModifiers = Array.isArray(allowedMods) ? allowedMods : getAllowedModifiers(product);
 
     document.getElementById('optionModalTitle').innerText = product.name;
-    document.getElementById('item-note').value = '';
-
-    const sizeBox    = document.getElementById('size-options-container');
-    const sugarBox   = document.getElementById('sugar-options-container');
-    const iceBox     = document.getElementById('ice-options-container');
-    const toppingBox = document.getElementById('topping-dynamic-container');
-
-    sizeBox.classList.toggle('d-none', !activeModalModifiers.includes('size'));
-    sugarBox.classList.toggle('d-none', !activeModalModifiers.includes('sugar'));
-    iceBox.classList.toggle('d-none', !activeModalModifiers.includes('ice'));
-    toppingBox.classList.toggle('d-none', !activeModalModifiers.includes('topping'));
-
-    ['size-options', 'sugar-options', 'ice-options'].forEach(groupId => {
-        const pills = document.querySelectorAll(`#${groupId} .option-pill`);
-        pills.forEach((p, idx) => p.classList.toggle('selected', idx === 0));
-    });
-
-    const dynamicToppingList = document.getElementById('dynamic-topping-list');
-    dynamicToppingList.innerHTML = '';
-
-    if (activeModalModifiers.includes('topping')) {
-        document.querySelectorAll('.product-item').forEach(item => {
-            let itemCat = String(item.getAttribute('data-category'));
-            let itemName = item.getAttribute('data-name');
-            let itemPrice = parseFloat(item.getAttribute('data-price'));
-
-            if ((DB_TOPPING_CAT_ID && itemCat === String(DB_TOPPING_CAT_ID)) || (itemCat === '4')) {
-                dynamicToppingList.innerHTML += `
-                    <div class="form-check form-check-inline m-0">
-                        <input class="btn-check dynamic-topping-chk" type="checkbox" value="${itemPrice}" data-name="${itemName}" id="top-chk-${itemPrice}-${removeVietnameseTones(itemName)}">
-                        <label class="btn btn-sm btn-outline-dark rounded-pill px-3 py-1" for="top-chk-${itemPrice}-${removeVietnameseTones(itemName)}" style="font-size:11px;">
-                            + ${itemName} (+${itemPrice.toLocaleString()}đ)
-                        </label>
-                    </div>`;
-            }
-        });
+    const dynamicHost = document.getElementById('pos-dynamic-modifier-groups');
+    const legacyWrap = document.getElementById('drink-options-wrapper');
+    if (dynamicHost) {
+        renderDynamicModifierGroups(activeModalModifiers);
+        if (legacyWrap) legacyWrap.classList.add('d-none');
     }
+    document.getElementById('item-note').value = '';
 
     optionModal.show();
 }
@@ -1141,36 +1200,30 @@ function selectPill(element, group) {
 function confirmAddToCart() {
     if (!selectedProductForModal) return;
 
-    let hasSize    = activeModalModifiers.includes('size');
-    let hasSugar   = activeModalModifiers.includes('sugar');
-    let hasIce     = activeModalModifiers.includes('ice');
-    let hasTopping = activeModalModifiers.includes('topping');
-
-    let sizePill  = hasSize ? document.querySelector('#size-options .selected') : null;
-    let sizeName  = sizePill ? sizePill.innerText.split(' ')[1] : '';
-    let sizeExtra = sizePill ? parseFloat(sizePill.getAttribute('data-extra')) : 0;
-    let sugar     = hasSugar ? (document.querySelector('#sugar-options .selected')?.innerText || '100% Đường') : '';
-    let ice       = hasIce ? (document.querySelector('#ice-options .selected')?.innerText || '100% Đá') : '';
-
-    let selectedToppings = [];
-    let toppingsExtra = 0;
-
-    if (hasTopping) {
-        document.querySelectorAll('.dynamic-topping-chk:checked').forEach(chk => {
-            let tPrice = parseFloat(chk.value);
-            let tName = chk.getAttribute('data-name');
-            selectedToppings.push(tName);
-            toppingsExtra += tPrice;
-        });
+    let selectedModifiers = [];
+    let modifiersExtra = 0;
+    try {
+        const result = collectDynamicModifiers(activeModalModifiers);
+        selectedModifiers = result.selected;
+        modifiersExtra = result.extra;
+    } catch (error) {
+        showCustomAlert(error.message, 'Kiểm tra tùy chọn món', 'warning');
+        return;
     }
+    let sizeName = '';
+    const sizeChoice = selectedModifiers.find(x => x.group_code.toLowerCase() === 'size');
+    if (sizeChoice) sizeName = sizeChoice.label.replace(/^Size\s*/i, '');
+    let sugar = selectedModifiers.find(x => x.group_code.toLowerCase() === 'sugar')?.label || '';
+    let ice = selectedModifiers.find(x => x.group_code.toLowerCase() === 'ice')?.label || '';
+    let selectedToppings = selectedModifiers.filter(x => x.group_code.toLowerCase() === 'topping').map(x => x.label);
 
     let note = document.getElementById('item-note').value.trim();
     let basePrice = parseFloat(selectedProductForModal.price);
     if (currentOrderType === 'online') {
         basePrice = Math.round(basePrice * 1.1);
     }
-    let finalPrice = basePrice + sizeExtra + toppingsExtra;
-    let isFoodOrDirect = !hasSize && !hasSugar && !hasIce;
+    let finalPrice = basePrice + modifiersExtra;
+    let isFoodOrDirect = !selectedModifiers.some(x => x.group_code.toLowerCase() === 'size' || x.group_code.toLowerCase() === 'sugar' || x.group_code.toLowerCase() === 'ice');
 
     cart.push({
         id: selectedProductForModal.id,
@@ -1184,6 +1237,7 @@ function confirmAddToCart() {
         sugar: sugar,
         ice: ice,
         toppings: selectedToppings,
+        selected_modifiers: selectedModifiers,
         note: note,
         isCake: isFoodOrDirect,
         qty: 1,
@@ -1227,6 +1281,10 @@ function renderCart() {
         let isMinusDisabled = (item.qty <= printedCount) ? 'disabled' : '';
 
         let optionsText = item.isCake ? '' : [item.size ? `Size ${item.size}` : '', item.sugar, item.ice].filter(Boolean).join(' • ');
+        const modifierLabels = Array.isArray(item.selected_modifiers) ? item.selected_modifiers
+            .filter(x => !['size','sugar','ice','topping'].includes(String(x.group_code || '').toLowerCase()))
+            .map(x => `${x.label}${Number(x.qty || 1) > 1 ? ` x${x.qty}` : ''}`) : [];
+        if (modifierLabels.length) optionsText += (optionsText ? ' • ' : '') + modifierLabels.join(', ');
         if (item.toppings && item.toppings.length > 0) {
             optionsText += (optionsText ? ' • ' : '') + '+ ' + item.toppings.join(', ');
         }
@@ -1496,6 +1554,11 @@ function openCrmMemberModal() {
     let billPreview = getBillAmountBeforePointRedeem();
     document.getElementById('crm-modal-bill-total').innerText = billPreview.toLocaleString() + " đ";
     document.getElementById('manual-redeem-pts').value = (appliedPointsDiscount > 0) ? Math.round(appliedPointsDiscount / redeemRate) : '';
+    const cashierReadOnly = currentUserRole === 'cashier';
+    document.getElementById('manual-redeem-pts').disabled = cashierReadOnly;
+    document.querySelectorAll('#crmMemberModal button[onclick="autoRoundBillWithPoints()"], #crmMemberModal button[onclick="applyManualPointsRedeem()"], #crm-tier-rewards-container button').forEach(btn => { btn.disabled = cashierReadOnly; });
+    const hint = document.getElementById('crm-auto-round-hint');
+    if (cashierReadOnly && hint) hint.textContent = 'Chế độ chỉ xem: Thu ngân có thể tra cứu điểm và hạng thẻ, không thể quy đổi điểm hoặc đổi quà.';
 
     if (crmMemberModal) crmMemberModal.show();
     renderTierRewardsInModal(cRank, availPts);
@@ -1503,6 +1566,7 @@ function openCrmMemberModal() {
 
 // TỰ ĐỘNG LÀM TRÒN TIỀN BẰNG ĐIỂM
 function autoRoundBillWithPoints() {
+    if (currentUserRole === 'cashier') { showCustomAlert('Thu ngân chỉ được xem điểm hội viên; không được quy đổi điểm.', 'Chế độ chỉ xem', 'info'); return; }
     if (!selectedCustomer) return;
 
     let availPts = Math.max(0, parseInt(selectedCustomer.total_points || 0) - pointsToRedeem);
@@ -1537,6 +1601,7 @@ function autoRoundBillWithPoints() {
 }
 
 function applyManualPointsRedeem() {
+    if (currentUserRole === 'cashier') { showCustomAlert('Thu ngân chỉ được xem điểm hội viên; thao tác quy đổi cần Admin/Manager.', 'Chế độ chỉ xem', 'info'); return; }
     if (!selectedCustomer) return;
 
     let inputPts = parseInt(document.getElementById('manual-redeem-pts').value || 0);
@@ -1918,7 +1983,9 @@ function openCheckoutModal(isDirect = false) {
 
     let receiptHtml = `
         <div class="text-center mb-2">
-            <h6 class="fw-bold m-0">SMART F&B POS (${currentBranchId})</h6>
+            <h6 class="fw-bold m-0">${currentBranchInfo.branch_name || 'SMART F&B POS'}</h6>
+            ${currentBranchInfo.address ? `<small style="font-size: 9px;">${currentBranchInfo.address}</small><br>` : ''}
+            ${currentBranchInfo.phone ? `<small style="font-size: 9px;">ĐT: ${currentBranchInfo.phone}</small><br>` : ''}
             <small style="font-size: 10px;">${receiptTitle}</small><br>
             <small style="font-size: 9px;">Thời gian: ${new Date().toLocaleString('vi-VN')}</small>
         </div>
@@ -2059,6 +2126,8 @@ function processCheckout() {
 
 function finishPaymentSuccess(paidGrandTotal, payMethod) {
     checkoutModal.hide();
+    // In bill nhiệt 80mm sau khi backend xác nhận giao dịch thành công.
+    setTimeout(() => printPOSReceipt('receipt-preview-content'), 350);
 
     cart.forEach(soldItem => {
         if (soldItem.manage_stock === 1 && !soldItem.is_gift) {
@@ -2345,7 +2414,9 @@ function openReprintBillModal(index) {
 
     let receiptHtml = `
         <div class="text-center mb-2">
-            <h6 class="fw-bold m-0">SMART F&B POS</h6>
+            <h6 class="fw-bold m-0">${currentBranchInfo.branch_name || 'SMART F&B POS'}</h6>
+            ${currentBranchInfo.address ? `<small style="font-size: 9px;">${currentBranchInfo.address}</small><br>` : ''}
+            ${currentBranchInfo.phone ? `<small style="font-size: 9px;">ĐT: ${currentBranchInfo.phone}</small><br>` : ''}
             <small style="font-size: 10px;">${receiptTitle}</small><br>
             <small style="font-size: 9px;">Thời gian: ${new Date(selectedOrderForReprint.created_at || Date.now()).toLocaleString('vi-VN')}</small>
         </div>
@@ -2366,9 +2437,41 @@ function openReprintBillModal(index) {
     reprintBillModal.show();
 }
 
+function printPOSReceipt(sourceElementId) {
+    const source = document.getElementById(sourceElementId);
+    if (!source) {
+        showCustomAlert('Không tìm thấy nội dung hóa đơn để in.', 'Không thể in hóa đơn', 'danger');
+        return;
+    }
+    document.getElementById('pos-thermal-print')?.remove();
+    const printNode = document.createElement('div');
+    printNode.id = 'pos-thermal-print';
+    printNode.className = 'receipt-mockup';
+    printNode.innerHTML = source.innerHTML;
+    document.body.appendChild(printNode);
+    document.body.classList.add('pos-printing');
+    const previousTitle = document.title;
+    const receiptText = source.innerText || '';
+    const codeMatch = receiptText.match(/Mã Đơn:\s*([^\s|]+)/i);
+    const invoiceCode = (codeMatch ? codeMatch[1] : 'HoaDon').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}${String(now.getSeconds()).padStart(2,'0')}`;
+    document.title = `HoaDon_${invoiceCode}_${stamp}`;
+    const cleanup = () => {
+        document.body.classList.remove('pos-printing');
+        printNode.remove();
+        document.title = previousTitle;
+        window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup, { once: true });
+    window.print();
+    // Một số trình duyệt không phát afterprint khi hộp thoại bị hủy.
+    setTimeout(cleanup, 60000);
+}
+
 function confirmReprintBill() {
     reprintBillModal.hide();
-    showCustomAlert(`Lệnh in lại hóa đơn [${selectedOrderForReprint.order_code || selectedOrderForReprint.id}] đã được gửi thành công!`, "Thành Công", "success");
+    printPOSReceipt('reprint-receipt-content');
 }
 
 // ================= QUẢN LÝ ĐẶT BÀN NÂNG CẤP =================
@@ -2893,6 +2996,21 @@ function confirmSplitTable() {
 function openShiftModal() {
     let closeBtn = document.getElementById('shift-modal-close-btn');
     let modalEl = document.getElementById('shiftModal');
+    const alertEl = document.getElementById('customAlertModal');
+    let transferredAlert = false;
+    if (alertEl && alertEl.classList.contains('show')) {
+        transferredAlert = true;
+        const notice = document.getElementById('shift-stale-notice');
+        if (notice) {
+            notice.textContent = `${document.getElementById('alertTitle')?.innerText || 'Thông báo'}: ${document.getElementById('alertMessage')?.innerText || ''}`;
+            notice.className = 'alert alert-warning py-2 mb-3';
+        }
+        if (customAlertModal) customAlertModal.hide();
+    } else if (!isStaleShift) {
+        const notice = document.getElementById('shift-stale-notice');
+        if (notice) { notice.classList.add('d-none'); notice.textContent = ''; }
+    }
+    if (modalEl && modalEl.classList.contains('show')) return;
 
     if (!isShiftOpened) {
         if (closeBtn) closeBtn.classList.add('d-none');
@@ -2919,7 +3037,9 @@ function openShiftModal() {
             modalEl.removeAttribute('data-bs-backdrop');
             modalEl.removeAttribute('data-bs-keyboard');
         }
-        document.getElementById('shiftModalTitle').innerHTML = `<i class="bi bi-clipboard-data text-primary"></i> BÁO CÁO & KIỂM KÊ KẾT CA (${currentShiftInfo.shiftName})`;
+        document.getElementById('shiftModalTitle').innerHTML = isStaleShift
+            ? `<i class="bi bi-exclamation-triangle-fill text-danger"></i> CA TỒN ĐỌNG — BẮT BUỘC KIỂM KÊ & KẾT CA (${currentShiftInfo.shiftName})`
+            : `<i class="bi bi-clipboard-data text-primary"></i> BÁO CÁO & KIỂM KÊ KẾT CA (${currentShiftInfo.shiftName})`;
         document.getElementById('shift-open-form').classList.add('d-none');
         document.getElementById('shift-close-summary-tabs').classList.remove('d-none');
 
@@ -3132,6 +3252,7 @@ function confirmCloseShift() {
             sessionStorage.removeItem('pos_active_shift');
 
             isShiftOpened = false;
+            isStaleShift = false;
             currentShiftInfo = { shift_id: null, cashierId: '', shiftType: '', shiftName: '', initialCash: 0 };
 
             document.getElementById('shift-status-badge').className = "badge bg-danger rounded-pill px-3 py-2 d-inline-flex align-items-center gap-1";
@@ -3140,6 +3261,7 @@ function confirmCloseShift() {
             document.getElementById('right-panel-cashier').innerText = "--";
 
             shiftModal.hide();
+            setTimeout(() => printPOSReceipt('shift-report-thermal-preview'), 350);
             showCustomAlert("Đã xuất báo cáo kết ca, chốt số liệu bàn giao và khóa ca làm việc thành công!", "Kết Ca Thành Công", "success");
             setTimeout(() => {
                 openShiftModal();
@@ -3193,8 +3315,7 @@ function filterCategory(categoryId, btnElement) {
 
         if (categoryId === 'all') item.style.display = '';
         else if (categoryId === 'bestseller') {
-            let isBest = itemName.includes('tra sua') || itemName.includes('ca phe') || itemName.includes('matcha') || itemName.includes('dao');
-            item.style.display = isBest ? '' : 'none';
+            item.style.display = item.getAttribute('data-bestseller') === '1' ? '' : 'none';
         } else if (categoryId === 'combo') {
             let isCombo = itemName.includes('combo') || itemName.includes('set');
             item.style.display = isCombo ? '' : 'none';
@@ -3480,3 +3601,36 @@ function sendOrderToMySQLBackend(extraData = {}) {
         showCustomAlert("Lỗi kết nối máy chủ khi thanh toán!", "Lỗi Hệ Thống", "danger");
     });
 }
+
+function escapeHtmlPOS(value) {
+    return String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+let floorPlanConfigModal = null;
+let floorPlanConfigData = {areas: [], tables: []};
+function openFloorPlanConfig() {
+    const el = document.getElementById('floorPlanConfigModal');
+    if (!el) return;
+    floorPlanConfigModal = floorPlanConfigModal || new bootstrap.Modal(el);
+    floorPlanConfigModal.show();
+    loadFloorPlanConfig();
+}
+function loadFloorPlanConfig() {
+    fetch(`${BASE_URL_JS}/order/getFloorPlan`).then(r=>r.json()).then(res=>{
+        if (!res.success) throw new Error(res.message || 'Không thể tải sơ đồ');
+        floorPlanConfigData = {areas:res.areas||[], tables:res.tables||[]};
+        const areaSelect = document.getElementById('fp-table-area');
+        areaSelect.innerHTML = floorPlanConfigData.areas.filter(a=>Number(a.status)===1).map(a=>`<option value="${Number(a.id)}">${escapeHtmlPOS(a.area_name)}</option>`).join('');
+        document.getElementById('fp-area-list').innerHTML = floorPlanConfigData.areas.map(a=>`<div class="d-flex justify-content-between align-items-center border-bottom py-2"><button class="btn btn-link btn-sm p-0 text-start" onclick="editFloorArea(${Number(a.id)})">${escapeHtmlPOS(a.area_name)} ${Number(a.status)===1?'':'(Đã khóa)'}</button><button class="btn btn-sm btn-outline-danger" onclick="deleteFloorArea(${Number(a.id)})">Xóa/Khóa</button></div>`).join('') || '<small class="text-muted">Chưa có khu vực.</small>';
+        document.getElementById('fp-table-list').innerHTML = floorPlanConfigData.tables.map(t=>`<div class="d-flex justify-content-between align-items-center border-bottom py-2 gap-2"><div><button class="btn btn-link btn-sm p-0 text-start" onclick="editFloorTable(${Number(t.id)})">${escapeHtmlPOS(t.table_name)}</button><small class="d-block text-muted">${escapeHtmlPOS(t.table_type)} · ${Number(t.is_active)===1?'Đang hoạt động':'Đã khóa'}</small></div><button class="btn btn-sm btn-outline-danger" onclick="deleteFloorTable(${Number(t.id)})">Xóa/Khóa</button></div>`).join('') || '<small class="text-muted">Chưa có bàn.</small>';
+        document.getElementById('fp-feedback').textContent='';
+    }).catch(e=>{document.getElementById('fp-feedback').textContent=e.message;});
+}
+function editFloorArea(id) { const a=floorPlanConfigData.areas.find(x=>Number(x.id)===id); if(!a)return; document.getElementById('fp-area-id').value=a.id; document.getElementById('fp-area-name').value=a.area_name; }
+function resetFloorAreaForm(){document.getElementById('fp-area-id').value='';document.getElementById('fp-area-name').value='';}
+function editFloorTable(id){const t=floorPlanConfigData.tables.find(x=>Number(x.id)===id);if(!t)return;document.getElementById('fp-table-id').value=t.id;document.getElementById('fp-table-area').value=t.area_id;document.getElementById('fp-table-name').value=t.table_name;document.getElementById('fp-table-type').value=t.table_type;}
+function resetFloorTableForm(){document.getElementById('fp-table-id').value='';document.getElementById('fp-table-name').value='';document.getElementById('fp-table-type').value='dine_in';}
+async function floorPlanPost(action,payload){const r=await fetch(`${BASE_URL_JS}/order/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const res=await r.json();document.getElementById('fp-feedback').textContent=res.message||'';if(res.success){loadFloorPlanConfig();}return res;}
+function saveFloorArea(){floorPlanPost('saveArea',{id:Number(document.getElementById('fp-area-id').value||0),area_name:document.getElementById('fp-area-name').value.trim()});}
+function saveFloorTable(){floorPlanPost('saveTable',{id:Number(document.getElementById('fp-table-id').value||0),area_id:Number(document.getElementById('fp-table-area').value||0),table_name:document.getElementById('fp-table-name').value.trim(),table_type:document.getElementById('fp-table-type').value});}
+function deleteFloorTable(id){if(!confirm('Xác nhận xóa bàn? Nếu đã có đơn/đặt bàn, hệ thống sẽ khóa thay vì xóa.'))return;floorPlanPost('deleteTable',{id});}
+function deleteFloorArea(id){if(!confirm('Xác nhận xóa khu vực? Nếu đã có đơn/đặt bàn, hệ thống sẽ khóa khu vực và các bàn.'))return;floorPlanPost('deleteArea',{id});}

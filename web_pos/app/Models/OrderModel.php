@@ -1,4 +1,6 @@
 <?php
+
+require_once __DIR__ . '/IngredientModel.php';
 // app/Models/OrderModel.php
 
 class OrderModel {
@@ -9,8 +11,11 @@ class OrderModel {
     }
 
     // 1. Lấy sơ đồ Bàn tại chỗ (Dine-in)
-    public function getAreasWithTables() {
-        $stmtAreas = $this->db->query("SELECT id, area_name AS name FROM areas WHERE status = 1 ORDER BY id ASC");
+    public function getAreasWithTables($branchId = 0) {
+        // POS chỉ vận hành trong một chi nhánh cụ thể; không trả sơ đồ bàn toàn chuỗi.
+        if ((int)$branchId <= 0) return [];
+        $stmtAreas = $this->db->prepare("SELECT id, area_name AS name FROM areas WHERE status = 1 AND branch_id = ? ORDER BY id ASC");
+        $stmtAreas->execute([(int)$branchId]);
         $areas = $stmtAreas->fetchAll(PDO::FETCH_ASSOC);
 
         if (empty($areas)) {
@@ -18,7 +23,7 @@ class OrderModel {
         }
 
         foreach ($areas as &$area) {
-            $stmtTables = $this->db->prepare("SELECT id, table_name AS name, status FROM tables WHERE area_id = ? AND table_type = 'dine_in' ORDER BY id ASC");
+            $stmtTables = $this->db->prepare("SELECT id, table_name AS name, status FROM tables WHERE area_id = ? AND table_type = 'dine_in' AND is_active = 1 ORDER BY id ASC");
             $stmtTables->execute([$area['id']]);
             $rawTables = $stmtTables->fetchAll(PDO::FETCH_ASSOC);
 
@@ -46,13 +51,19 @@ class OrderModel {
     }
 
     // 3. Lấy Danh sách Sản phẩm (Kèm min_stock & expiry_date để cảnh báo Real-time trên POS)
-    public function getProducts() {
-        $sql = "SELECT p.id, p.category_id, p.product_name AS name, p.price, p.stock_quantity, p.min_stock, p.expiry_date, p.manage_stock, p.image AS image_url, p.modifiers_config
+    public function getProducts($branchId = 0) {
+        if ((int)$branchId <= 0) return [];
+        $sql = "SELECT p.id, p.category_id, p.product_name AS name, p.price,
+                       CASE WHEN p.manage_stock = 1 THEN COALESCE(bps.stock_quantity, 0) ELSE p.stock_quantity END AS stock_quantity,
+                       p.min_stock, p.expiry_date, p.manage_stock, p.image AS image_url, p.modifiers_config
                 FROM products p
                 INNER JOIN categories c ON p.category_id = c.id
-                WHERE p.status = 1 AND c.type = 'product' AND c.status = 1 
+                LEFT JOIN branch_product_status bps ON bps.product_id = p.id AND bps.branch_id = :branch_id
+                WHERE p.status = 1 AND c.type = 'product' AND c.status = 1
+                  AND COALESCE(bps.is_available, 1) = 1
                 ORDER BY p.id DESC";
-        $stmt = $this->db->query($sql);
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute([':branch_id' => (int)$branchId]);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
@@ -109,11 +120,31 @@ class OrderModel {
             $paymentMethod = $data['payment_method'] ?? 'cash';
             $orderStatus   = $data['order_status'] ?? 'completed';
             $shiftId       = $data['shift_id'] ?? null;
+            $branchId      = (int)($data['branch_id'] ?? 0);
+            if ($branchId <= 0) {
+                throw new RuntimeException('Không xác định được chi nhánh phát sinh đơn hàng.');
+            }
+
+            // Kiểm tra bàn và ca làm phải thuộc đúng chi nhánh trước khi ghi nhận giao dịch.
+            if ($tableId) {
+                $stmtTable = $this->db->prepare("SELECT t.id FROM tables t INNER JOIN areas a ON a.id = t.area_id WHERE t.id = ? AND a.branch_id = ? FOR UPDATE");
+                $stmtTable->execute([$tableId, $branchId]);
+                if (!$stmtTable->fetchColumn()) {
+                    throw new RuntimeException('Bàn không thuộc chi nhánh đang thao tác.');
+                }
+            }
+            if (!empty($shiftId)) {
+                $stmtShiftCheck = $this->db->prepare("SELECT id FROM shifts WHERE id = ? AND branch_id = ? AND status = 'open' FOR UPDATE");
+                $stmtShiftCheck->execute([(int)$shiftId, $branchId]);
+                if (!$stmtShiftCheck->fetchColumn()) {
+                    throw new RuntimeException('Ca làm không hợp lệ hoặc không thuộc chi nhánh đang thao tác.');
+                }
+            }
 
             // Dọn bản ghi đơn tạm (serving) và giỏ hàng tạm của bàn trước khi chốt hóa đơn thanh toán
             if ($orderType === 'dine_in' && $tableId) {
-                $stmtOldServing = $this->db->prepare("SELECT id FROM orders WHERE table_id = ? AND order_status = 'serving'");
-                $stmtOldServing->execute([$tableId]);
+                $stmtOldServing = $this->db->prepare("SELECT id FROM orders WHERE table_id = ? AND branch_id = ? AND order_status = 'serving'");
+                $stmtOldServing->execute([$tableId, $branchId]);
                 $oldIds = $stmtOldServing->fetchAll(PDO::FETCH_COLUMN);
                 if (!empty($oldIds)) {
                     $inQuery = implode(',', array_map('intval', $oldIds));
@@ -137,15 +168,15 @@ class OrderModel {
 
             // 5.1 Thêm đơn hàng vào bảng orders
             $sqlOrder = "INSERT INTO orders (
-                shift_id, table_id, order_type, app_order_code, driver_name, driver_phone, 
+                branch_id, shift_id, table_id, order_type, app_order_code, driver_name, driver_phone, 
                 order_code, user_id, customer_id, total_amount, customer_pay, change_amount, 
                 discount, vat_percent, commission_rate, final_amount, net_amount, points_earned, points_redeemed, 
                 payment_method, order_status, audit_log
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
             $stmtOrder = $this->db->prepare($sqlOrder);
             $stmtOrder->execute([
-                $shiftId, $tableId, $orderType, $appOrderCode, $driverName, $driverPhone,
+                $branchId, $shiftId, $tableId, $orderType, $appOrderCode, $driverName, $driverPhone,
                 $orderCode, $userId, $customerId, $totalAmount, $customerPay, $changeAmount,
                 $discount, $vatPercent, $commissionRate, $finalAmount, $netAmount, $pointsEarned, $pointsRedeemed,
                 $paymentMethod, $orderStatus, $auditLogJson
@@ -164,9 +195,6 @@ class OrderModel {
 
                 $stmtFindById      = $this->db->prepare("SELECT id, product_name, manage_stock, stock_quantity FROM products WHERE id = ? FOR UPDATE");
                 $stmtFindByName    = $this->db->prepare("SELECT id FROM products WHERE product_name LIKE ? LIMIT 1");
-                $stmtDeductProduct = $this->db->prepare("UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?");
-                $stmtGetRecipes    = $this->db->prepare("SELECT ingredient_id, quantity_required FROM product_recipes WHERE product_id = ?");
-                $stmtDeductIngredient = $this->db->prepare("UPDATE ingredients SET stock_quantity = GREATEST(0, stock_quantity - ?) WHERE id = ?");
 
                 foreach ($data['items'] as $item) {
                     $rawId       = $item['id'] ?? 0;
@@ -181,7 +209,8 @@ class OrderModel {
                         'size'     => $item['size'] ?? '',
                         'sugar'    => $item['sugar'] ?? '',
                         'ice'      => $item['ice'] ?? '',
-                        'toppings' => $item['toppings'] ?? []
+                        'toppings' => $item['toppings'] ?? [],
+                        'selected_modifiers' => $item['selected_modifiers'] ?? []
                     ];
                     $optionsJson = json_encode($optionsArr, JSON_UNESCAPED_UNICODE);
 
@@ -210,23 +239,13 @@ class OrderModel {
                     }
 
                     if (!$isGift && $prodInfo) {
-                        if ((int)($prodInfo['manage_stock'] ?? 0) === 1) {
-                            // Nhánh 1: Quản lý tồn kho trực tiếp -> Trừ đúng số lượng thực tế
-                            $stmtDeductProduct->execute([$quantity, $validProductId]);
-                        } else {
-                            // Nhánh 2: Món pha chế -> Trừ kho nguyên liệu theo công thức BOM (Size L nhân hệ số 1.3x)
-                            $sizeStr = strtoupper(trim((string)($item['size'] ?? '')));
-                            $sizeMultiplier = ($sizeStr === 'L' || strpos($sizeStr, 'SIZE L') !== false) ? 1.3 : 1.0;
-
-                            $stmtGetRecipes->execute([$validProductId]);
-                            $recipes = $stmtGetRecipes->fetchAll(PDO::FETCH_ASSOC);
-                            foreach ($recipes as $rec) {
-                                $deductQty = round((float)$rec['quantity_required'] * $quantity * $sizeMultiplier, 3);
-                                if ($deductQty > 0) {
-                                    $stmtDeductIngredient->execute([$deductQty, (int)$rec['ingredient_id']]);
-                                }
-                            }
-                        }
+                        // Mọi hình thức xuất kho đi qua cùng một nghiệp vụ: tồn theo chi nhánh,
+                        // combo, BOM và FEFO. Nếu thiếu tồn, helper ném lỗi để rollback đơn.
+                        $inventoryItem = $item;
+                        $inventoryItem['id'] = $validProductId;
+                        $inventoryItem['qty'] = $quantity;
+                        $inventoryItem['is_gift'] = false;
+                        $this->deductInventoryForOrderItem($inventoryItem, $branchId, $orderCode, $staffName);
                     }
 
                     $stmtItem->execute([$orderId, $validProductId, $quantity, $optionsJson, $itemNote, $unitPrice, $subtotal]);
@@ -298,4 +317,104 @@ class OrderModel {
         $stmt = $this->db->prepare("UPDATE tables SET status = ? WHERE id = ?");
         return $stmt->execute([$status, $tableId]);
     }
+    /**
+     * Bóc tách & trừ tồn kho chuẩn Đa Chi Nhánh + FEFO + Combo + Dynamic Modifiers BOM
+     */
+    private function deductInventoryForOrderItem($item, $branchId, $orderCode, $staffName) {
+        $productId = (int)($item['id'] ?? 0);
+        $qty       = (int)($item['qty'] ?? $item['quantity'] ?? 1);
+        if ($productId <= 0 || $qty <= 0 || !empty($item['is_gift'])) {
+            return;
+        }
+
+        // Lấy thông tin sản phẩm gốc
+        $stmtP = $this->db->prepare("SELECT id, product_name, manage_stock, is_combo, modifiers_config FROM products WHERE id = ? LIMIT 1");
+        $stmtP->execute([$productId]);
+        $prod = $stmtP->fetch(PDO::FETCH_OBJ);
+        if (!$prod) return;
+
+        // TRƯỜNG HỢP 1: SẢN PHẨM LÀ GÓI COMBO -> BUNG TỪNG MÓN CON ĐỂ TRỪ KHO
+        if ((int)$prod->is_combo === 1) {
+            $stmtCombo = $this->db->prepare("SELECT child_product_id, quantity FROM product_combo_items WHERE combo_product_id = ?");
+            $stmtCombo->execute([$productId]);
+            $children = $stmtCombo->fetchAll(PDO::FETCH_OBJ);
+            foreach ($children as $child) {
+                $this->deductInventoryForOrderItem([
+                    'id'   => (int)$child->child_product_id,
+                    'qty'  => $qty * (int)$child->quantity,
+                    'size' => $item['size'] ?? ''
+                ], $branchId, $orderCode, $staffName);
+            }
+            // Không return tại đây: combo có thể có BOM/option riêng ngoài các món con.
+        }
+
+        // TRƯỜNG HỢP 2: SẢN PHẨM ĐÓNG GÓI QUẢN LÝ TỒN TRỰC TIẾP (BÁNH/CHAI/LON)
+        if ((int)$prod->manage_stock === 1) {
+            // Khóa tồn tại đúng chi nhánh; không tự tạo tồn mặc định bằng 0.
+            $stmtStock = $this->db->prepare("SELECT stock_quantity, is_available FROM branch_product_status WHERE branch_id = ? AND product_id = ? FOR UPDATE");
+            $stmtStock->execute([$branchId, $productId]);
+            $branchStock = $stmtStock->fetch(PDO::FETCH_ASSOC);
+            if (!$branchStock || (int)$branchStock['is_available'] !== 1 || (int)$branchStock['stock_quantity'] < $qty) {
+                throw new RuntimeException("Sản phẩm {$prod->product_name} không đủ tồn tại chi nhánh đang bán.");
+            }
+            $stmtUpdBranch = $this->db->prepare("UPDATE branch_product_status SET stock_quantity = stock_quantity - ? WHERE branch_id = ? AND product_id = ? AND stock_quantity >= ?");
+            $stmtUpdBranch->execute([$qty, $branchId, $productId, $qty]);
+            if ($stmtUpdBranch->rowCount() !== 1) {
+                throw new RuntimeException("Không thể trừ tồn sản phẩm {$prod->product_name}; vui lòng thử lại.");
+            }
+            $this->db->prepare("UPDATE products p SET p.stock_quantity = (SELECT COALESCE(SUM(bps.stock_quantity), 0) FROM branch_product_status bps WHERE bps.product_id = p.id) WHERE p.id = ?")
+                     ->execute([$productId]);
+            return;
+        }
+
+        // TRƯỜNG HỢP 3: MÓN PHA CHẾ THEO CÔNG THỨC BOM + FEFO THEO CHI NHÁNH
+        $size = strtoupper(trim($item['size'] ?? ''));
+        $sizeMultiplier = ($size === 'L' || strpos($size, 'SIZE L') !== false) ? 1.3 : 1.0;
+
+        $stmtBom = $this->db->prepare("SELECT ingredient_id, quantity_required FROM product_recipes WHERE product_id = ?");
+        $stmtBom->execute([$productId]);
+        $recipes = $stmtBom->fetchAll(PDO::FETCH_OBJ);
+
+        $ingModel = new IngredientModel();
+        foreach ($recipes as $r) {
+            $deductAmount = (float)$r->quantity_required * $qty * $sizeMultiplier;
+            if ($deductAmount > 0) {
+                if (!$ingModel->deductStockFEFO($branchId, (int)$r->ingredient_id, $deductAmount, 'export',
+                    "Xuất bán đơn #{$orderCode} ({$prod->product_name}" . ($size ? " - Size {$size}" : "") . ")", $staffName)) {
+                    throw new RuntimeException("Không đủ tồn nguyên liệu để chế biến {$prod->product_name}.");
+                }
+            }
+        }
+
+        // TRƯỜNG HỢP 4: TRỪ NGUYÊN LIỆU ĐÍNH KÈM TRONG DYNAMIC MODIFIERS (NẾU CÓ)
+        if (!empty($prod->modifiers_config) && !empty($item['selected_modifiers']) && is_array($item['selected_modifiers'])) {
+            $modConfig = json_decode($prod->modifiers_config, true);
+            if (is_array($modConfig)) {
+                foreach ($item['selected_modifiers'] as $selMod) {
+                    $gCode    = $selMod['group_code'] ?? '';
+                    $optLabel = $selMod['label'] ?? '';
+                    $optQty   = max(1, (int)($selMod['qty'] ?? 1));
+
+                    foreach ($modConfig as $grp) {
+                        if (($grp['code'] ?? '') !== $gCode) continue;
+                        foreach (($grp['options'] ?? []) as $opt) {
+                            if (($opt['label'] ?? '') === $optLabel && !empty($opt['ingredients'])) {
+                                foreach ($opt['ingredients'] as $optIng) {
+                                    $ingId  = (int)($optIng['ingredient_id'] ?? 0);
+                                    $ingAmt = (float)($optIng['quantity'] ?? 0) * $optQty * $qty;
+                                    if ($ingId > 0 && $ingAmt > 0) {
+                                        if (!$ingModel->deductStockFEFO($branchId, $ingId, $ingAmt, 'export',
+                                            "Option [{$optLabel}] đơn #{$orderCode}", $staffName)) {
+                                            throw new RuntimeException("Không đủ tồn nguyên liệu cho tùy chọn {$optLabel}.");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
 }

@@ -13,6 +13,11 @@ class OrderManageModel {
     public function getOrdersWithStats($filters = [], $limit = 15, $offset = 0) {
         $where  = ["1=1"];
         $params = [];
+        // Branch scope is server-derived by the controller; 0 means Admin's all-chain view.
+        if (isset($filters['branch_id']) && (int)$filters['branch_id'] > 0) {
+            $where[] = "o.branch_id = ?";
+            $params[] = (int)$filters['branch_id'];
+        }
 
         // Tìm kiếm theo mã hóa đơn, mã đơn sàn App, tên hoặc số điện thoại khách hàng
         if (!empty($filters['keyword'])) {
@@ -138,7 +143,7 @@ class OrderManageModel {
     }
 
     // Lấy dữ liệu chi tiết một hóa đơn (Khách hàng, danh sách món, tính tiền, lịch sử thao tác)
-    public function getOrderDetail($orderId) {
+    public function getOrderDetail($orderId, $branchId = 0) {
         $sql = "SELECT o.*,
                        c.customer_name, c.phone AS customer_phone, c.member_rank,
                        t.table_name, a.area_name,
@@ -150,9 +155,12 @@ class OrderManageModel {
                 LEFT JOIN areas a ON t.area_id = a.id
                 LEFT JOIN users u ON o.user_id = u.id
                 LEFT JOIN shifts s ON o.shift_id = s.id
-                WHERE o.id = ? LIMIT 1";
+                WHERE o.id = ?";
+        $params = [(int)$orderId];
+        if ((int)$branchId > 0) { $sql .= " AND o.branch_id = ?"; $params[] = (int)$branchId; }
+        $sql .= " LIMIT 1";
         $stmt = $this->db->prepare($sql);
-        $stmt->execute([$orderId]);
+        $stmt->execute($params);
         $order = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$order) return null;
@@ -203,14 +211,83 @@ class OrderManageModel {
         return $order;
     }
 
+    /** Hoàn tồn sản phẩm đóng gói đúng chi nhánh; combo được bung ngược về các món con. */
+    private function restoreProductStockForBranch($productId, $quantity, $branchId, $depth = 0) {
+        if ($depth > 8 || $productId <= 0 || $quantity <= 0 || $branchId <= 0) return;
+        $st = $this->db->prepare("SELECT id, manage_stock, is_combo FROM products WHERE id = ? LIMIT 1");
+        $st->execute([(int)$productId]);
+        $product = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$product) return;
+        if ((int)$product['is_combo'] === 1) {
+            $children = $this->db->prepare("SELECT child_product_id, quantity FROM product_combo_items WHERE combo_product_id = ?");
+            $children->execute([(int)$productId]);
+            foreach ($children->fetchAll(PDO::FETCH_ASSOC) as $child) {
+                $this->restoreProductStockForBranch((int)$child['child_product_id'], $quantity * (int)$child['quantity'], $branchId, $depth + 1);
+            }
+            // Tiếp tục để hoàn cả tồn trực tiếp nếu combo có bật quản lý tồn riêng.
+        }
+        if ((int)$product['manage_stock'] === 1) {
+            $upsert = $this->db->prepare("INSERT INTO branch_product_status (branch_id, product_id, is_available, stock_quantity) VALUES (?, ?, 1, ?) ON DUPLICATE KEY UPDATE stock_quantity = stock_quantity + VALUES(stock_quantity)");
+            $upsert->execute([$branchId, (int)$productId, (int)$quantity]);
+            $this->db->prepare("UPDATE products p SET p.stock_quantity = (SELECT COALESCE(SUM(bps.stock_quantity),0) FROM branch_product_status bps WHERE bps.product_id = p.id) WHERE p.id = ?")
+                     ->execute([(int)$productId]);
+        }
+    }
+
+    /**
+     * Khôi phục nguyên liệu từ log FEFO gốc của đơn. Log lưu batch_code và lượng trừ,
+     * nên việc hoàn đơn trả đúng lô đã xuất thay vì cộng vào tồn nguyên liệu tổng.
+     */
+    private function restoreIngredientBatchesFromOrderLogs($order, $branchId, $actorName) {
+        if ($branchId <= 0 || empty($order['order_code'])) return;
+        $needle = '%đơn #' . $order['order_code'] . '%';
+        $logs = $this->db->prepare("SELECT id, ingredient_id, note FROM ingredient_logs WHERE branch_id = ? AND action_type = 'export' AND note LIKE ? ORDER BY id ASC");
+        $logs->execute([$branchId, $needle]);
+        $ingredientModel = new IngredientModel($this->db);
+        $restored = [];
+        foreach ($logs->fetchAll(PDO::FETCH_ASSOC) as $log) {
+            preg_match_all('/\[([^\]]+)\]/u', (string)$log['note'], $groups);
+            foreach (($groups[1] ?? []) as $group) {
+                // Mỗi nhóm FEFO có dạng: MÃ_LÔ (-số_lượng), MÃ_LÔ_2 (-số_lượng)
+                if (!preg_match('/\(-([0-9]+(?:\.[0-9]+)?)\)/', $group)) continue;
+                $parts = preg_split('/,\s*(?=[^,]+\s+\(-[0-9])/', $group);
+                foreach ($parts as $part) {
+                    if (!preg_match('/^\s*(.*?)\s+\(-([0-9]+(?:\.[0-9]+)?)\)\s*$/u', $part, $m)) continue;
+                    $batchCode = trim($m[1]);
+                    $qty = (float)$m[2];
+                    if ($batchCode === '' || $qty <= 0) continue;
+                    $batchQ = $this->db->prepare("SELECT id, note FROM ingredient_batches WHERE branch_id = ? AND ingredient_id = ? AND batch_code = ? LIMIT 1 FOR UPDATE");
+                    $batchQ->execute([$branchId, (int)$log['ingredient_id'], $batchCode]);
+                    $batch = $batchQ->fetch(PDO::FETCH_ASSOC);
+                    if (!$batch || stripos((string)($batch['note'] ?? ''), 'Xuất hủy:') !== false) continue;
+                    $this->db->prepare("UPDATE ingredient_batches SET remaining_qty = remaining_qty + ?, status = 1 WHERE id = ? AND branch_id = ?")
+                             ->execute([$qty, (int)$batch['id'], $branchId]);
+                    $key = (int)$log['ingredient_id'];
+                    $restored[$key] = ($restored[$key] ?? 0) + $qty;
+                }
+            }
+        }
+        foreach ($restored as $ingredientId => $qty) {
+            $ingredientModel->syncBranchStockFromBatches($branchId, (int)$ingredientId);
+            $ing = $ingredientModel->getById((int)$ingredientId, $branchId);
+            $after = (float)($ing->branch_stock_quantity ?? 0);
+            $ingredientModel->addLog($branchId, (int)$ingredientId, 'adjust', $qty, max(0, $after - $qty), $after,
+                'Hoàn tồn theo lô FEFO do hủy đơn ' . $order['order_code'], $actorName);
+        }
+    }
+
     // Nghiệp vụ Hủy hóa đơn / Hoàn tiền: Cập nhật trạng thái, hoàn tồn kho và điều chỉnh lại điểm thành viên
-    public function cancelAndRefundOrder($orderId, $reason, $actorName = 'Quản trị viên') {
+    public function cancelAndRefundOrder($orderId, $reason, $actorName = 'Quản trị viên', $branchId = 0) {
         try {
             $this->db->beginTransaction();
 
             // Khóa dòng dữ liệu đơn hàng để tránh xung đột khi nhiều thao tác cùng lúc
-            $stmt = $this->db->prepare("SELECT * FROM orders WHERE id = ? FOR UPDATE");
-            $stmt->execute([$orderId]);
+            $sqlOrder = "SELECT * FROM orders WHERE id = ?";
+            $orderParams = [(int)$orderId];
+            if ((int)$branchId > 0) { $sqlOrder .= " AND branch_id = ?"; $orderParams[] = (int)$branchId; }
+            $sqlOrder .= " FOR UPDATE";
+            $stmt = $this->db->prepare($sqlOrder);
+            $stmt->execute($orderParams);
             $order = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if (!$order) {
@@ -220,6 +297,15 @@ class OrderManageModel {
             if ($order['order_status'] === 'cancelled') {
                 $this->db->rollBack();
                 return ['success' => false, 'message' => 'Hóa đơn này đã được hủy và hoàn tiền trước đó.'];
+            }
+            $createdTs = strtotime($order['created_at'] ?? 'now');
+            if (!$createdTs || $createdTs < (time() - 86400)) {
+                $this->db->rollBack();
+                return ['success' => false, 'message' => 'Không thể hủy đơn hàng đã quá 24 giờ kể từ lúc tạo.'];
+            }
+            if (!in_array($order['order_status'], ['completed', 'serving', 'pending', 'preparing'], true)) {
+                $this->db->rollBack();
+                return ['success' => false, 'message' => 'Trạng thái đơn hàng hiện tại không hỗ trợ hủy.'];
             }
 
             // Ghi nhận dấu vết hủy đơn vào Audit Log
@@ -242,40 +328,15 @@ class OrderManageModel {
             $stmtUpd = $this->db->prepare("UPDATE orders SET order_status = 'cancelled', cancel_reason = ?, audit_log = ? WHERE id = ?");
             $stmtUpd->execute([$reason, json_encode($existingLogs, JSON_UNESCAPED_UNICODE), $orderId]);
 
-            // Bước 2: Hoàn trả tồn kho (Sản phẩm đóng gói trừ thẳng hoặc nguyên liệu theo công thức pha chế)
-            $stmtDetails = $this->db->prepare("SELECT od.*, p.manage_stock 
-                                               FROM order_details od 
-                                               LEFT JOIN products p ON od.product_id = p.id 
-                                               WHERE od.order_id = ?");
+            // Bước 2: Hoàn trả tồn kho đúng chi nhánh và đúng lô FEFO đã bị trừ.
+            $stmtDetails = $this->db->prepare("SELECT od.*, p.manage_stock, p.is_combo FROM order_details od LEFT JOIN products p ON od.product_id = p.id WHERE od.order_id = ?");
             $stmtDetails->execute([$orderId]);
             $details = $stmtDetails->fetchAll(PDO::FETCH_ASSOC);
-
-            $stmtRestoreProd = $this->db->prepare("UPDATE products SET stock_quantity = stock_quantity + ? WHERE id = ?");
-            $stmtGetRecipes  = $this->db->prepare("SELECT ingredient_id, quantity_required FROM product_recipes WHERE product_id = ?");
-            $stmtRestoreIng  = $this->db->prepare("UPDATE ingredients SET stock_quantity = stock_quantity + ? WHERE id = ?");
-
             foreach ($details as $d) {
                 if (strpos($d['item_note'] ?? '', '[QUÀ TẶNG') !== false) continue;
-
-                $qty = (int)$d['quantity'];
-                $pid = (int)$d['product_id'];
-
-                if ((int)($d['manage_stock'] ?? 0) === 1) {
-                    $stmtRestoreProd->execute([$qty, $pid]);
-                } else {
-                    $opts = !empty($d['options_json']) ? json_decode($d['options_json'], true) : [];
-                    $sizeStr = strtoupper(trim((string)($opts['size'] ?? '')));
-                    $multiplier = ($sizeStr === 'L' || strpos($sizeStr, 'SIZE L') !== false) ? 1.3 : 1.0;
-
-                    $stmtGetRecipes->execute([$pid]);
-                    foreach ($stmtGetRecipes->fetchAll(PDO::FETCH_ASSOC) as $rec) {
-                        $restoreQty = round((float)$rec['quantity_required'] * $qty * $multiplier, 3);
-                        if ($restoreQty > 0) {
-                            $stmtRestoreIng->execute([$restoreQty, (int)$rec['ingredient_id']]);
-                        }
-                    }
-                }
+                $this->restoreProductStockForBranch((int)$d['product_id'], (int)$d['quantity'], (int)$order['branch_id']);
             }
+            $this->restoreIngredientBatchesFromOrderLogs($order, (int)$order['branch_id'], $actorName);
 
             // Bước 3: Điều chỉnh lại điểm thưởng & doanh số tích lũy nếu hóa đơn có gắn thẻ thành viên
             if (!empty($order['customer_id'])) {

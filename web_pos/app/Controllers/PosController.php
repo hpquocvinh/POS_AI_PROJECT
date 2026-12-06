@@ -5,11 +5,12 @@ class PosController extends Controller {
 
     public function index() {
         $orderModel = $this->model('OrderModel');
+        $branchId = $this->getActiveBranchId();
 
         $data = [
-            'areas'      => $orderModel->getAreasWithTables(),
+            'areas'      => $orderModel->getAreasWithTables($branchId),
             'categories' => $orderModel->getCategories(),
-            'products'   => $orderModel->getProducts()
+            'products'   => $orderModel->getProducts($branchId)
         ];
 
         $this->view('pos/index', $data);

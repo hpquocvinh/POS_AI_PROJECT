@@ -2,20 +2,37 @@
 // app/Controllers/CustomerController.php
 
 class CustomerController extends Controller {
+    private $customerModel;
 
     public function __construct() {
         date_default_timezone_set('Asia/Ho_Chi_Minh');
+        $this->customerModel = $this->model('CustomerModel');
     }
+
 
     private function isAdminRole() {
         $role = strtolower(trim($_SESSION['user']['role'] ?? 'admin'));
-        return ($role === 'admin' || $role === 'manager' || $role === 'quản trị viên');
+        return ($role === 'admin' || $role === 'quản trị viên');
     }
 
     public function index() {
         $this->view('customer/index', [
             'isAdmin' => $this->isAdminRole()
         ]);
+    }
+
+    // API lịch sử đặt bàn/hủy lịch; Admin xem theo chi nhánh Header hoặc toàn chuỗi, nhân viên bị khóa theo CN được giao.
+    public function getReservations() {
+        header('Content-Type: application/json; charset=utf-8');
+        try {
+            $branchId = $this->getActiveBranchId();
+            $rows = $this->customerModel->getReservationHistory($branchId, 300);
+            echo json_encode(['success' => true, 'reservations' => $rows, 'branch_id' => $branchId], JSON_UNESCAPED_UNICODE);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Không thể tải lịch sử đặt bàn.'], JSON_UNESCAPED_UNICODE);
+        }
+        exit;
     }
 
     // API 1: Lấy thống kê KPI (Tổng TV, Khách mới tháng này, VIP/Diamond, Tỷ lệ quay lại) + Danh sách
@@ -310,6 +327,7 @@ class CustomerController extends Controller {
 
     // API 4: Cộng / Trừ điểm thủ công (Khóa quyền Cashier, cho phép lý do mặc định)
     public function adjustPoints() {
+        $this->requireRole(['admin', 'manager'], true);
         header('Content-Type: application/json');
         if (!$this->isAdminRole()) {
             echo json_encode(['success' => false, 'message' => 'Tài khoản Thu ngân không có quyền điều chỉnh điểm thủ công!']);
@@ -424,6 +442,7 @@ class CustomerController extends Controller {
 
     // API 7: Thêm / Sửa phần quà đổi điểm
     public function saveReward() {
+        $this->requireRole(['admin', 'manager'], true);
         header('Content-Type: application/json');
         $data = json_decode(file_get_contents('php://input'), true);
 
@@ -459,6 +478,7 @@ class CustomerController extends Controller {
 
     // API 8: Xóa phần quà đổi điểm
     public function deleteReward() {
+        $this->requireRole(['admin', 'manager'], true);
         header('Content-Type: application/json');
         $data = json_decode(file_get_contents('php://input'), true);
         $id = (int)($data['id'] ?? 0);
@@ -493,6 +513,7 @@ class CustomerController extends Controller {
 
     // API 10: Lưu cấu hình Chính sách hạng thẻ (Chỉ Admin)
     public function saveLoyaltySettings() {
+        $this->requireRole(['admin'], true);
         header('Content-Type: application/json');
         if (!$this->isAdminRole()) {
             echo json_encode(['success' => false, 'message' => 'Chỉ Quản trị viên mới được chỉnh sửa chính sách hạng thẻ!']);
