@@ -34,8 +34,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     loadOrders(1);
-    loadOrderReservations();
-    loadCancelRequests();
+
+    // Chỉ tải dữ liệu phụ khi người dùng mở tab tương ứng, tránh kéo dài trang và gọi API thừa.
+    document.getElementById('om-tab-cancel')?.addEventListener('shown.bs.tab', () => { loadCancelRequests(); loadCancelledOrders(); });
+    document.getElementById('om-tab-reservations')?.addEventListener('shown.bs.tab', loadOrderReservations);
 });
 
 // Hiển thị thông báo Toast góc phải màn hình
@@ -489,6 +491,26 @@ function loadCancelRequests() {
             return `<tr><td class="text-nowrap">${escapeHtml(when)}</td><td class="fw-bold">${escapeHtml(r.order_code || ('#'+r.order_id))}</td><td>${escapeHtml(r.requested_by_name || r.cashier_name || '')}</td><td>${escapeHtml(r.reason || '')}</td><td class="text-center"><span class="badge ${badges[r.status] || 'bg-secondary'}">${labels[r.status] || escapeHtml(r.status)}</span></td><td>${actions}</td></tr>`;
         }).join('');
     }).catch(() => { tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">Không thể tải yêu cầu hủy. Kiểm tra migration Vòng 3.</td></tr>'; });
+}
+
+function loadCancelledOrders() {
+    const tbody = document.getElementById('om-cancelled-orders-tbody');
+    if (!tbody) return;
+    fetch(`${OM_API}/orderManage/getCancelledOrders`).then(r => r.json()).then(res => {
+        if (!res.success) throw new Error(res.message || 'Không thể tải lịch sử hủy');
+        const rows = res.orders || [];
+        if (!rows.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Chưa có hóa đơn hủy/hoàn tiền.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = rows.map(r => {
+            const when = r.created_at ? new Date(String(r.created_at).replace(' ', 'T')).toLocaleString('vi-VN') : '—';
+            const statusText = r.order_status === 'refunded' ? 'Đã hoàn tiền' : 'Đã hủy';
+            return `<tr><td class="text-nowrap">${escapeHtml(when)}</td><td class="fw-bold">${escapeHtml(r.order_code || ('#' + r.id))}</td><td>${escapeHtml(r.branch_name || '—')}</td><td>${escapeHtml(r.cashier_name || '—')}</td><td class="text-end text-nowrap">${Number(r.final_amount || 0).toLocaleString('vi-VN')} đ</td><td>${escapeHtml(r.cancel_reason || statusText)}<small class="d-block text-muted">${statusText}</small></td></tr>`;
+        }).join('');
+    }).catch(() => {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">Không thể tải lịch sử hóa đơn hủy.</td></tr>';
+    });
 }
 
 function reviewCancelRequest(requestId, decision) {

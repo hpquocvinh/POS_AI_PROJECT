@@ -387,6 +387,17 @@ class OrderController extends Controller {
             $shiftType   = trim($data['shift_type'] ?? '');
             $shiftName   = trim($data['shift_name'] ?? '');
             $initialCash = (float)($data['initial_cash'] ?? 0);
+            $enteredPassword = (string)($data['password'] ?? '');
+            $shiftPasswords = defined('SHIFT_PASSWORDS') ? SHIFT_PASSWORDS : [];
+
+            if (!is_array($shiftPasswords)
+                || !isset($shiftPasswords[$shiftType])
+                || !is_string($shiftPasswords[$shiftType])
+                || $enteredPassword === ''
+                || !hash_equals((string)$shiftPasswords[$shiftType], $enteredPassword)) {
+                echo json_encode(['success' => false, 'message' => 'Mật khẩu xác thực ca không chính xác!']);
+                exit;
+            }
 
             if (empty($cashierId) || empty($shiftType)) {
                 echo json_encode(['success' => false, 'message' => 'Thông tin mở ca không hợp lệ!']);

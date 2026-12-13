@@ -173,8 +173,9 @@
                                     <input type="number" step="1" min="0" name="min_stock" class="form-control form-control-sm" value="<?= $minStockVal ?>">
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label small fw-semibold mb-1">Hạn sử dụng</label>
+                                    <label class="form-label small fw-semibold mb-1">HSD mặc định của sản phẩm</label>
                                     <input type="date" name="expiry_date" class="form-control form-control-sm" value="<?= htmlspecialchars($expiryVal) ?>">
+                                    <div class="form-text">Chi nhánh có thể đặt HSD riêng bằng nút HSD ở danh sách sản phẩm.</div>
                                 </div>
                             </div>
                         </div>

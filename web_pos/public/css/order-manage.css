@@ -169,3 +169,29 @@
         z-index: 5;
     }
 }
+
+/* Tabs nghiệp vụ trên trang Đơn hàng */
+.om-workflow-tabs {
+    border-bottom: 1px solid #dbe3ee;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.om-workflow-tabs .nav-link {
+    color: #64748b;
+    border: 1px solid transparent;
+    border-radius: 10px 10px 0 0;
+    padding: 11px 16px;
+    font-size: 13px;
+    font-weight: 700;
+}
+.om-workflow-tabs .nav-link:hover {
+    color: #1d4ed8;
+    background: #f8fafc;
+    border-color: #e2e8f0 #e2e8f0 transparent;
+}
+.om-workflow-tabs .nav-link.active {
+    color: #1d4ed8;
+    background: #fff;
+    border-color: #dbe3ee #dbe3ee #fff;
+}
+#omWorkflowTabContent > .tab-pane { padding-top: 2px; }

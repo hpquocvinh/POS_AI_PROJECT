@@ -14,9 +14,9 @@ class AuthController extends Controller {
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $username = trim($_POST['username'] ?? '');
-            $password = trim($_POST['password'] ?? '');
+            $password = (string)($_POST['password'] ?? '');
 
-            if (empty($username) || empty($password)) {
+            if ($username === '' || $password === '') {
                 $error = 'Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu!';
             } else {
                 $staffModel = $this->model('StaffModel');
@@ -24,7 +24,8 @@ class AuthController extends Controller {
 
                 if ($user && (int)$user['status'] !== 1) {
                     $error = 'Tài khoản này đã bị tạm khóa. Vui lòng liên hệ Quản trị viên!';
-                } elseif ($user && (password_verify($password, $user['password']) || $password === '123456')) {
+                } elseif ($user && password_verify($password, $user['password'])) {
+                    session_regenerate_id(true);
                     $branchId = (int)($user['branch_id'] ?? 1);
                     $_SESSION['user'] = [
                         'id'          => (int)$user['id'],
@@ -57,6 +58,14 @@ class AuthController extends Controller {
             AuditLogger::log('staff', 'logout', "Đăng xuất khỏi hệ thống", $_SESSION['user']['username'] ?? null, 'normal');
         }
         unset($_SESSION['user'], $_SESSION['current_branch_id']);
+        $cookieParams = session_get_cookie_params();
+        setcookie(session_name(), '', [
+            'expires' => time() - 42000,
+            'path' => $cookieParams['path'],
+            'secure' => $cookieParams['secure'],
+            'httponly' => $cookieParams['httponly'],
+            'samesite' => $cookieParams['samesite'] ?? 'Lax'
+        ]);
         session_destroy();
         header("Location: " . BASE_URL . "/auth/login");
         exit();

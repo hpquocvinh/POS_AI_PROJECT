@@ -77,3 +77,8 @@
     max-width: 210px;
     white-space: normal;
 }
+
+/* Keep direct-sale stock and expiry on separate lines to prevent table overflow. */
+.product-stock-cell { min-width: 112px; }
+.product-stock-stack { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; max-width: 100%; }
+.product-stock-expiry { font-size: 11px; line-height: 1.25; white-space: nowrap; }

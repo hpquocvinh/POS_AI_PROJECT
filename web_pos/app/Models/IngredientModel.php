@@ -46,12 +46,6 @@ class IngredientModel {
             ':exp'  => $minExpiry
         ]);
 
-        $this->db->prepare("
-            UPDATE ingredients i
-            SET i.stock_quantity = (SELECT COALESCE(SUM(stock_quantity), 0) FROM branch_ingredient_stocks WHERE ingredient_id = :i_id),
-                i.nearest_expiry_date = (SELECT MIN(nearest_expiry_date) FROM branch_ingredient_stocks WHERE ingredient_id = :i_id)
-            WHERE i.id = :i_id
-        ")->execute([':i_id' => $iId]);
     }
 
     /**
@@ -62,7 +56,7 @@ class IngredientModel {
             $sql = "SELECT 
                         i.*,
                         c.category_name,
-                        COALESCE(i.name, i.ingredient_name) AS ingredient_name,
+                        i.ingredient_name AS ingredient_name,
                         COALESCE(bis.stock_quantity, 0) AS stock_quantity,
                         bis.nearest_expiry_date AS nearest_expiry_date,
                         COALESCE((SELECT SUM(b.remaining_qty) FROM ingredient_batches b 
@@ -73,7 +67,8 @@ class IngredientModel {
                          WHERE b.ingredient_id = i.id 
                            AND b.branch_id = :branch_id_count 
                            AND b.remaining_qty > 0 AND b.status = 1
-                           AND b.expiry_date IS NOT NULL 
+                           AND b.expiry_date IS NOT NULL
+                           AND b.expiry_date >= CURDATE()
                            AND b.expiry_date <= DATE_ADD(CURDATE(), INTERVAL 3 DAY)
                         ) AS expiring_batches
                     FROM ingredients i
@@ -91,7 +86,7 @@ class IngredientModel {
             $sql = "SELECT 
                         i.*,
                         MAX(c.category_name) AS category_name,
-                        COALESCE(i.name, i.ingredient_name) AS ingredient_name,
+                        i.ingredient_name AS ingredient_name,
                         COALESCE(SUM(bis.stock_quantity), 0) AS stock_quantity,
                         MIN(bis.nearest_expiry_date) AS nearest_expiry_date,
                         COALESCE((SELECT SUM(b.remaining_qty) FROM ingredient_batches b 
@@ -100,7 +95,8 @@ class IngredientModel {
                         (SELECT COUNT(*) FROM ingredient_batches b 
                          WHERE b.ingredient_id = i.id 
                            AND b.remaining_qty > 0 AND b.status = 1
-                           AND b.expiry_date IS NOT NULL 
+                           AND b.expiry_date IS NOT NULL
+                           AND b.expiry_date >= CURDATE()
                            AND b.expiry_date <= DATE_ADD(CURDATE(), INTERVAL 3 DAY)
                         ) AS expiring_batches
                     FROM ingredients i
@@ -122,15 +118,16 @@ class IngredientModel {
             $stmt = $this->db->prepare("
                 SELECT COUNT(*) FROM ingredients i
                 LEFT JOIN branch_ingredient_stocks bis ON bis.ingredient_id = i.id AND bis.branch_id = :b_id
-                WHERE COALESCE(bis.stock_quantity, 0) <= i.min_stock
-                   OR (bis.nearest_expiry_date IS NOT NULL AND bis.nearest_expiry_date <= DATE_ADD(CURDATE(), INTERVAL 3 DAY))
+                WHERE i.status = 1 AND (COALESCE(bis.stock_quantity, 0) <= i.min_stock
+                   OR (bis.nearest_expiry_date IS NOT NULL AND bis.nearest_expiry_date <= DATE_ADD(CURDATE(), INTERVAL 3 DAY)))
             ");
             $stmt->execute([':b_id' => $branchId]);
         } else {
             $stmt = $this->db->query("
-                SELECT COUNT(*) FROM ingredients i
-                WHERE i.stock_quantity <= i.min_stock
-                   OR (i.nearest_expiry_date IS NOT NULL AND i.nearest_expiry_date <= DATE_ADD(CURDATE(), INTERVAL 3 DAY))
+                SELECT COUNT(*) FROM branch_ingredient_stocks bis
+                INNER JOIN ingredients i ON i.id = bis.ingredient_id
+                WHERE i.status = 1 AND (bis.stock_quantity <= i.min_stock
+                   OR (bis.nearest_expiry_date IS NOT NULL AND bis.nearest_expiry_date <= DATE_ADD(CURDATE(), INTERVAL 3 DAY)))
             ");
         }
         return (int)$stmt->fetchColumn();
@@ -143,7 +140,7 @@ class IngredientModel {
         $bId = max(1, (int)$branchId);
         $stmt = $this->db->prepare("
             SELECT i.*, 
-                   COALESCE(i.name, i.ingredient_name) AS ingredient_name,
+                   i.ingredient_name AS ingredient_name,
                    COALESCE(bis.stock_quantity, 0) AS branch_stock_quantity,
                    bis.nearest_expiry_date AS branch_nearest_expiry
             FROM ingredients i
@@ -172,8 +169,8 @@ class IngredientModel {
 
     /** Kiểm tra trùng tên nguyên liệu, hỗ trợ loại trừ bản ghi đang chỉnh sửa. */
     public function checkNameExists($name, $excludeId = null) {
-        $sql = "SELECT COUNT(*) FROM ingredients WHERE (name = :name1 OR ingredient_name = :name2)";
-        $params = [':name1' => trim($name), ':name2' => trim($name)];
+        $sql = "SELECT COUNT(*) FROM ingredients WHERE ingredient_name = :name2";
+        $params = [':name2' => trim($name)];
         if ($excludeId !== null) {
             $sql .= " AND id <> :exclude_id";
             $params[':exclude_id'] = (int)$excludeId;
@@ -396,23 +393,21 @@ class IngredientModel {
         try {
             $this->db->beginTransaction();
 
-            $sql = "INSERT INTO ingredients 
-                        (category_id, ingredient_code, name, ingredient_name, unit, purchase_unit, conversion_rate, stock_quantity, min_stock, cost_price, nearest_expiry_date) 
-                    VALUES 
-                        (:category_id, :code, :name, :ingredient_name, :unit, :purchase_unit, :conversion_rate, :stock, :min_stock, :cost_price, :expiry)";
+            $sql = "INSERT INTO ingredients
+                        (category_id, ingredient_code, ingredient_name, unit, purchase_unit, conversion_rate, cost_price, min_stock, status, created_at, supplier)
+                    VALUES
+                        (:category_id, :code, :ingredient_name, :unit, :purchase_unit, :conversion_rate, :cost_price, :min_stock, 1, NOW(), :supplier)";
             $stmt = $this->db->prepare($sql);
             $stmt->execute([
-                ':category_id'     => (int)($data['category_id'] ?? 1),
-                ':code'            => trim($data['ingredient_code']),
-                ':name'            => trim($data['ingredient_name']),
+                ':category_id' => (int)($data['category_id'] ?? 1),
+                ':code' => trim($data['ingredient_code']),
                 ':ingredient_name' => trim($data['ingredient_name']),
-                ':unit'            => trim($data['unit']),
-                ':purchase_unit'   => $purchaseUnit,
+                ':unit' => trim($data['unit']),
+                ':purchase_unit' => $purchaseUnit,
                 ':conversion_rate' => $convRate,
-                ':stock'           => $baseStock,
-                ':min_stock'       => (float)($data['min_stock'] ?? 0),
-                ':cost_price'      => $costPrice,
-                ':expiry'          => $expiryDate
+                ':cost_price' => $costPrice,
+                ':min_stock' => (float)($data['min_stock'] ?? 0),
+                ':supplier' => !empty($data['supplier']) ? trim($data['supplier']) : null
             ]);
             $newId = (int)$this->db->lastInsertId();
 
@@ -507,7 +502,10 @@ class IngredientModel {
             if ($ownTx) $this->db->beginTransaction();
 
             $ing = $this->getById($iId, $bId);
-            $beforeQty = (float)($ing->branch_stock_quantity ?? 0);
+            if (!$ing) {
+                if ($ownTx && $this->db->inTransaction()) $this->db->rollBack();
+                return false;
+            }
 
             $stmt = $this->db->prepare("
                 SELECT id, batch_code, remaining_qty, expiry_date
@@ -522,6 +520,7 @@ class IngredientModel {
             ");
             $stmt->execute([':b_id' => $bId, ':i_id' => $iId]);
             $batches = $stmt->fetchAll(PDO::FETCH_OBJ);
+            $beforeQty = array_sum(array_map(function ($batch) { return (float)$batch->remaining_qty; }, $batches));
 
             $usedBatches = [];
             foreach ($batches as $b) {
@@ -544,8 +543,9 @@ class IngredientModel {
             }
 
             $this->syncBranchStockFromBatches($bId, $iId);
+            $afterIngredient = $this->getById($iId, $bId);
+            $afterQty = (float)($afterIngredient->branch_stock_quantity ?? 0);
 
-            $afterQty  = round($beforeQty - (float)$qtyToDeduct, 4);
             $batchInfo = !empty($usedBatches) ? " [" . implode(', ', $usedBatches) . "]" : "";
             $this->addLog($bId, $iId, $actionType, -(float)$qtyToDeduct, $beforeQty, $afterQty, $note . $batchInfo, $createdBy);
 
@@ -603,32 +603,28 @@ class IngredientModel {
     public function updateIngredient($id, $data) {
         $convRate = max(1, (float)($data['conversion_rate'] ?? 1));
         $purchaseUnit = !empty($data['purchase_unit']) ? trim($data['purchase_unit']) : null;
-        $expiryDate = !empty($data['nearest_expiry_date']) ? $data['nearest_expiry_date'] : null;
-
-        $sql = "UPDATE ingredients 
+        $sql = "UPDATE ingredients
                 SET category_id = :category_id,
-                    ingredient_code = :code, 
-                    name = :name, 
-                    ingredient_name = :ingredient_name, 
+                    ingredient_code = :code,
+                    ingredient_name = :ingredient_name,
                     unit = :unit,
                     purchase_unit = :purchase_unit,
                     conversion_rate = :conversion_rate,
-                    min_stock = :min_stock, 
+                    min_stock = :min_stock,
                     cost_price = :cost_price,
-                    nearest_expiry_date = :expiry
+                    supplier = :supplier
                 WHERE id = :id";
         $stmt = $this->db->prepare($sql);
         return $stmt->execute([
             ':category_id'     => (int)($data['category_id'] ?? 1),
             ':code'            => trim($data['ingredient_code']),
-            ':name'            => trim($data['ingredient_name']),
             ':ingredient_name' => trim($data['ingredient_name']),
             ':unit'            => trim($data['unit']),
             ':purchase_unit'   => $purchaseUnit,
             ':conversion_rate' => $convRate,
             ':min_stock'       => (float)($data['min_stock'] ?? 0),
             ':cost_price'      => (float)($data['cost_price'] ?? 0),
-            ':expiry'          => $expiryDate,
+            ':supplier'        => !empty($data['supplier']) ? trim($data['supplier']) : null,
             ':id'              => (int)$id
         ]);
     }
@@ -637,13 +633,34 @@ class IngredientModel {
      * Xóa nguyên liệu
      */
     public function deleteIngredient($id) {
-        $check = $this->db->prepare("SELECT COUNT(*) FROM product_recipes WHERE ingredient_id = :id");
-        $check->execute([':id' => (int)$id]);
-        if ((int)$check->fetchColumn() > 0) {
-            return 'IN_USE';
+        $ingredientId = (int)$id;
+        if ($ingredientId <= 0) return 'ERROR';
+
+        $checks = [
+            'SELECT COUNT(*) FROM product_recipes WHERE ingredient_id = :id',
+            'SELECT COUNT(*) FROM ingredient_batches WHERE ingredient_id = :id',
+            'SELECT COUNT(*) FROM ingredient_logs WHERE ingredient_id = :id',
+            'SELECT COUNT(*) FROM branch_ingredient_stocks WHERE ingredient_id = :id AND stock_quantity > 0'
+        ];
+        foreach ($checks as $sql) {
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute([':id' => $ingredientId]);
+            if ((int)$stmt->fetchColumn() > 0) return 'IN_USE';
         }
-        $stmt = $this->db->prepare("DELETE FROM ingredients WHERE id = :id");
-        return $stmt->execute([':id' => (int)$id]) ? 'DELETED' : 'ERROR';
+
+        try {
+            $this->db->beginTransaction();
+            $this->db->prepare("DELETE FROM branch_ingredient_stocks WHERE ingredient_id = :id")
+                     ->execute([':id' => $ingredientId]);
+            $stmt = $this->db->prepare("DELETE FROM ingredients WHERE id = :id");
+            $stmt->execute([':id' => $ingredientId]);
+            $deleted = $stmt->rowCount() === 1;
+            $this->db->commit();
+            return $deleted ? 'DELETED' : 'ERROR';
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            return 'ERROR';
+        }
     }
 
     // Alias tương thích cho các Controller ở bản triển khai cũ còn gọi create/update/delete.

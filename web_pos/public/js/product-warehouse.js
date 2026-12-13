@@ -217,6 +217,44 @@ document.addEventListener("DOMContentLoaded", function () {
             });
         });
 
+        const directExpiryModalEl = document.getElementById('directProductExpiryModal');
+        if (directExpiryModalEl) {
+            const directExpiryModal = new bootstrap.Modal(directExpiryModalEl);
+            document.querySelectorAll('.btn-edit-product-expiry').forEach(btn => {
+                btn.addEventListener('click', function () {
+                    document.getElementById('directExpiryProductId').value = this.dataset.id;
+                    document.getElementById('directExpiryProductName').textContent = this.dataset.name || '';
+                    document.getElementById('directExpiryDateInput').value = this.dataset.expiry || '';
+                    directExpiryModal.show();
+                });
+            });
+
+            const saveExpiryButton = document.getElementById('btnSaveDirectProductExpiry');
+            if (saveExpiryButton) {
+                saveExpiryButton.addEventListener('click', async function () {
+                    const formData = new FormData();
+                    formData.append('product_id', document.getElementById('directExpiryProductId').value);
+                    formData.append('expiry_date', document.getElementById('directExpiryDateInput').value);
+                    this.disabled = true;
+                    try {
+                        const response = await fetch(`${BASE_URL}/product/updateDirectProductExpiry`, { method: 'POST', body: formData });
+                        const result = await response.json();
+                        if (result.success) {
+                            directExpiryModal.hide();
+                            showToastAlert('success', result.message || 'Đã cập nhật HSD.');
+                            setTimeout(() => location.reload(), 700);
+                        } else {
+                            showToastAlert('danger', result.message || 'Không thể cập nhật HSD.');
+                        }
+                    } catch (error) {
+                        showToastAlert('danger', 'Không kết nối được máy chủ khi cập nhật HSD.');
+                    } finally {
+                        this.disabled = false;
+                    }
+                });
+            }
+        }
+
         const btnConfirmBranchStock = document.getElementById('btnConfirmBranchStock');
         if (btnConfirmBranchStock) {
             btnConfirmBranchStock.addEventListener('click', async function () {
@@ -705,7 +743,6 @@ document.addEventListener("DOMContentLoaded", function () {
                 document.getElementById('editIngConvRate').value = this.dataset.convRate || 1;
                 document.getElementById('editIngCost').value = this.dataset.cost;
                 document.getElementById('editIngMin').value = this.dataset.min;
-                document.getElementById('editIngExpiry').value = this.dataset.expiry || '';
                 editIngModal.show();
             });
         });

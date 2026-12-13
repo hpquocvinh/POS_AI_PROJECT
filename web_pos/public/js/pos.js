@@ -351,6 +351,16 @@ function fetchReservationsFromDB() {
         .catch(err => console.error("Lỗi đồng bộ lịch đặt bàn:", err));
 }
 
+function hideShiftModalThen(callback) {
+    const shiftEl = document.getElementById('shiftModal');
+    if (!shiftEl || !shiftEl.classList.contains('show')) {
+        callback();
+        return;
+    }
+    shiftEl.addEventListener('hidden.bs.modal', callback, { once: true });
+    shiftModal.hide();
+}
+
 function showCustomAlert(msg, title = "Thông Báo Hệ Thống", type = "danger") {
     const shiftEl = document.getElementById('shiftModal');
     const shiftNotice = document.getElementById('shift-stale-notice');
@@ -3128,8 +3138,9 @@ function confirmOpenShift() {
             let closeBtn = document.getElementById('shift-modal-close-btn');
             if (closeBtn) closeBtn.classList.remove('d-none');
 
-            shiftModal.hide();
-            showCustomAlert(`Đã xác nhận mở [${shiftName}] với số dư đầu ca ${initialCash.toLocaleString()}đ!`, "Mở Ca Thành Công", "success");
+            hideShiftModalThen(() => {
+                showCustomAlert(`Đã xác nhận mở [${shiftName}] với số dư đầu ca ${initialCash.toLocaleString()}đ!`, "Mở Ca Thành Công", "success");
+            });
         } else {
             showCustomAlert(res.message || "Không thể mở ca làm việc!", "Lỗi Mở Ca", "danger");
         }
@@ -3260,12 +3271,12 @@ function confirmCloseShift() {
             document.getElementById('cashier-id-display').innerText = "--";
             document.getElementById('right-panel-cashier').innerText = "--";
 
-            shiftModal.hide();
-            setTimeout(() => printPOSReceipt('shift-report-thermal-preview'), 350);
-            showCustomAlert("Đã xuất báo cáo kết ca, chốt số liệu bàn giao và khóa ca làm việc thành công!", "Kết Ca Thành Công", "success");
-            setTimeout(() => {
-                openShiftModal();
-            }, 800);
+            hideShiftModalThen(() => {
+                setTimeout(() => printPOSReceipt('shift-report-thermal-preview'), 250);
+                const alertEl = document.getElementById('customAlertModal');
+                alertEl?.addEventListener('hidden.bs.modal', () => openShiftModal(), { once: true });
+                showCustomAlert("Đã xuất báo cáo kết ca, chốt số liệu bàn giao và khóa ca làm việc thành công!", "Kết Ca Thành Công", "success");
+            });
         } else {
             showCustomAlert(res.message || "Lỗi kết ca!", "Lỗi Hệ Thống", "danger");
         }

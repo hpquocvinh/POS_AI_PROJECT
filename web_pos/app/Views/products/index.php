@@ -10,6 +10,7 @@
     $currentTab     = $activeTab ?? ($data['activeTab'] ?? 'products');
     $recipeMap      = $recipeCounts ?? ($data['recipeCounts'] ?? []);
     $isAdminUser    = $isAdmin ?? (strtolower($_SESSION['user']['role'] ?? '') === 'admin');
+    $isManagerUser  = strtolower($_SESSION['user']['role'] ?? '') === 'manager';
     $curBranchId    = $activeBranchId ?? (int)($_SESSION['current_branch_id'] ?? 1);
 
     $unitOptions = [
@@ -162,7 +163,7 @@
                                     $isComboItem   = isset($item->is_combo) && $item->is_combo == 1;
                                     $isDirectStock = !$isComboItem && isset($item->manage_stock) && $item->manage_stock == 1;
                                     $pMinStock     = isset($item->min_stock) ? (int)$item->min_stock : 5;
-                                    $pExpiry       = $item->expiry_date ?? null;
+                                    $pExpiry       = $item->branch_expiry_date ?? ($item->expiry_date ?? null);
                                     $branchQty     = (int)($item->branch_stock ?? 0);
                                     $isProdLow     = $isDirectStock && ($branchQty <= $pMinStock);
                                     $isProdExpired = $isDirectStock && !empty($pExpiry) && ($pExpiry < $todayStr);
@@ -204,14 +205,19 @@
                                     </td>
                                     <td class="fw-bold text-primary text-nowrap"><?= number_format($item->price) ?> đ</td>
                                     <td class="text-muted text-nowrap"><?= number_format($item->cost_price) ?> đ</td>
-                                    <td class="text-center text-nowrap">
+                                    <td class="text-center product-stock-cell">
                                         <?php if ($isComboItem): ?>
                                             <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Gói Combo</span>
                                         <?php elseif ($isDirectStock): ?>
-                                            <div class="d-inline-flex align-items-center gap-1">
+                                            <div class="product-stock-stack">
                                                 <span class="badge <?= $isProdLow ? 'bg-danger-subtle text-danger' : 'bg-success-subtle text-success' ?> fw-bold">
                                                     <?= $branchQty ?> (Min: <?= $pMinStock ?>)
                                                 </span>
+                                                <?php if (!empty($pExpiry)): ?>
+                                                    <div class="product-stock-expiry <?= $isProdExpired ? 'text-danger fw-semibold' : 'text-muted' ?>">HSD: <?= date('d/m/Y', strtotime($pExpiry)) ?></div>
+                                                <?php else: ?>
+                                                    <div class="product-stock-expiry text-muted">Chưa đặt HSD</div>
+                                                <?php endif; ?>
                                                 <?php if ($curBranchId > 0): ?>
                                                     <button type="button"
                                                             class="btn btn-sm btn-link text-primary p-0 ms-1 btn-edit-branch-stock"
@@ -266,8 +272,12 @@
                                         <?php endif; ?>
                                     </td>
                                     <td class="text-center text-nowrap">
-                                        <?php if ($isAdminUser): ?>
+                                        <?php if ($isAdminUser || $isManagerUser): ?>
                                             <div class="d-inline-flex align-items-center gap-1">
+                                                <?php if ($isDirectStock && $curBranchId > 0): ?>
+                                                    <button type="button" class="btn btn-sm btn-outline-warning rounded-pill px-2 btn-edit-product-expiry" data-id="<?= (int)$item->id ?>" data-name="<?= htmlspecialchars($item->product_name, ENT_QUOTES, 'UTF-8') ?>" data-expiry="<?= htmlspecialchars($pExpiry ?? '', ENT_QUOTES, 'UTF-8') ?>" title="Cập nhật HSD riêng tại chi nhánh"><i class="fa-solid fa-calendar-days"></i> HSD</button>
+                                                <?php endif; ?>
+                                                <?php if ($isAdminUser): ?>
                                                 <a href="<?= BASE_URL ?>/product/edit?id=<?= $item->id ?>" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
                                                     <i class="fa-solid fa-pen me-1"></i>Sửa
                                                 </a>
@@ -277,6 +287,9 @@
                                                         title="Xóa món">
                                                     <i class="fa-solid fa-trash"></i>
                                                 </button>
+                                                <?php else: ?>
+                                                    <span class="badge bg-light text-muted border"><i class="fa-solid fa-lock me-1"></i>Chỉ Admin sửa dữ liệu gốc</span>
+                                                <?php endif; ?>
                                             </div>
                                         <?php else: ?>
                                             <span class="badge bg-light text-muted border"><i class="fa-solid fa-lock me-1"></i>Chỉ Admin sửa</span>
@@ -929,8 +942,7 @@
                         <input type="number" step="any" min="0" name="min_stock" id="editIngMin" class="form-control" required>
                     </div>
                     <div class="col-12">
-                        <label class="form-label fw-semibold small">Hạn sử dụng gần nhất</label>
-                        <input type="date" name="nearest_expiry_date" id="editIngExpiry" class="form-control">
+                        <div class="form-text">Hạn sử dụng được quản lý theo từng lô hàng. Mở chi tiết lô để cập nhật HSD cho đúng chi nhánh.</div>
                     </div>
                     <div class="col-12">
                         <div class="row g-2 align-items-center bg-light p-2.5 rounded-3 border">
@@ -1002,6 +1014,29 @@
     </div>
 </div>
 <?php endif; ?>
+
+<!-- MODAL CẬP NHẬT HSD THÀNH PHẨM THEO CHI NHÁNH -->
+<div class="modal fade" id="directProductExpiryModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content border-0 shadow-lg" style="border-radius: 15px;">
+            <input type="hidden" id="directExpiryProductId">
+            <div class="modal-header border-0 pb-0">
+                <h6 class="fw-bold mb-0"><i class="fa-solid fa-calendar-days text-warning me-2"></i>Hạn sử dụng thành phẩm</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="small text-muted mb-2">Sản phẩm: <strong id="directExpiryProductName" class="text-dark"></strong></div>
+                <label class="form-label small fw-semibold">Hạn sử dụng tại chi nhánh</label>
+                <input type="date" id="directExpiryDateInput" class="form-control">
+                <div class="form-text">Để trống để dùng HSD mặc định của sản phẩm.</div>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button type="button" class="btn btn-light btn-sm rounded-pill px-3" data-bs-dismiss="modal">Hủy</button>
+                <button type="button" id="btnSaveDirectProductExpiry" class="btn btn-warning btn-sm rounded-pill px-3 fw-bold">Lưu HSD</button>
+            </div>
+        </div>
+    </div>
+</div>
 
 <!-- MODAL CẬP NHẬT NHANH TỒN KHO CHI NHÁNH -->
 <div class="modal fade" id="branchStockModal" tabindex="-1" aria-hidden="true">

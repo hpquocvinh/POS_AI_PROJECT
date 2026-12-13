@@ -24,10 +24,14 @@ function openStaffModal(staff = null) {
         document.getElementById('staff-role').value = staff.role;
         document.getElementById('staff-branch').value = staff.branch_id;
         document.getElementById('pwd-hint').textContent = '(Bỏ trống nếu giữ mật khẩu cũ)';
+        document.getElementById('staff-password').required = false;
+        document.getElementById('staff-password').minLength = 8;
     } else {
         document.getElementById('staffModalTitle').textContent = 'Thêm Nhân Viên Mới';
         document.getElementById('staff-id').value = 0;
-        document.getElementById('pwd-hint').textContent = '(Mặc định: 123456)';
+        document.getElementById('pwd-hint').textContent = '(Bắt buộc, tối thiểu 8 ký tự)';
+        document.getElementById('staff-password').required = true;
+        document.getElementById('staff-password').minLength = 8;
     }
     staffModalInstance.show();
 }

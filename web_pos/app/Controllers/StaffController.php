@@ -72,7 +72,8 @@ class StaffController extends Controller {
      */
     public function detail($id = 0) {
         $this->requireRole(['admin', 'manager'], true);
-        $detail = $this->staffModel->getStaffDetail((int)$id);
+        $branchScope = $this->getCurrentRole() === 'manager' ? (int)($_SESSION['user']['branch_id'] ?? 1) : 0;
+        $detail = $this->staffModel->getStaffDetail((int)$id, $branchScope);
         if (!$detail) {
             $this->jsonResponse(['success' => false, 'message' => 'Không tìm thấy hồ sơ nhân viên!'], 404);
         }
@@ -87,11 +88,22 @@ class StaffController extends Controller {
 
         $role = $this->getCurrentRole();
         $payload = $_POST;
+        if ((int)($payload['id'] ?? 0) === (int)($_SESSION['user']['id'] ?? 0) && isset($payload['status']) && (int)$payload['status'] !== 1) {
+            $this->jsonResponse(['success' => false, 'message' => 'Không thể tự khóa tài khoản đang đăng nhập!'], 400);
+        }
 
         // Manager không được tạo/sửa tài khoản Admin và chỉ gán nhân viên vào chi nhánh mình quản lý
         if ($role === 'manager') {
+            $editingId = (int)($payload['id'] ?? 0);
+            $managerBranchId = (int)($_SESSION['user']['branch_id'] ?? 1);
+            if ($editingId > 0 && !$this->staffModel->staffBelongsToBranch($editingId, $managerBranchId)) {
+                $this->jsonResponse(['success' => false, 'message' => 'Bạn chỉ được chỉnh sửa nhân viên thuộc chi nhánh mình quản lý.'], 403);
+            }
             if (($payload['role'] ?? '') === 'admin') {
                 $this->jsonResponse(['success' => false, 'message' => 'Quản lý chi nhánh không thể cấp quyền Quản trị viên (Admin)!'], 403);
+            }
+            if ($editingId === (int)($_SESSION['user']['id'] ?? 0) && isset($payload['status']) && (int)$payload['status'] !== 1) {
+                $this->jsonResponse(['success' => false, 'message' => 'Không thể tự khóa tài khoản đang đăng nhập!'], 400);
             }
             $payload['branch_id'] = (int)($_SESSION['user']['branch_id'] ?? 1);
         }
@@ -117,7 +129,8 @@ class StaffController extends Controller {
             $this->jsonResponse(['success' => false, 'message' => 'Không thể tự khóa tài khoản đang đăng nhập!'], 400);
         }
 
-        $res = $this->staffModel->toggleStaffStatus($staffId);
+        $branchScope = $this->getCurrentRole() === 'manager' ? (int)($_SESSION['user']['branch_id'] ?? 1) : 0;
+        $res = $this->staffModel->toggleStaffStatus($staffId, $branchScope);
         if ($res['success']) {
             $stText = $res['new_status'] === 1 ? 'Mở khóa tài khoản' : 'Khóa tài khoản';
             AuditLogger::log('staff', 'toggle_staff_status', "{$stText}: {$res['user']['fullname']}", $res['user']['username'], 'warning');

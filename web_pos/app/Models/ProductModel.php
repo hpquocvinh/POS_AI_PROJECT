@@ -170,7 +170,8 @@ class ProductModel {
                            c.category_name,
                            (SELECT COUNT(*) FROM product_combo_items pci WHERE pci.combo_product_id = p.id) AS combo_item_count,
                            COALESCE(bps.is_available, 1) AS branch_available,
-                           COALESCE(bps.stock_quantity, 0) AS branch_stock
+                           COALESCE(bps.stock_quantity, 0) AS branch_stock,
+                           COALESCE(bps.expiry_date, p.expiry_date) AS branch_expiry_date
                     FROM products p 
                     LEFT JOIN categories c ON p.category_id = c.id
                     LEFT JOIN branch_product_status bps ON bps.product_id = p.id AND bps.branch_id = :branch_id
@@ -182,7 +183,8 @@ class ProductModel {
                            c.category_name,
                            (SELECT COUNT(*) FROM product_combo_items pci WHERE pci.combo_product_id = p.id) AS combo_item_count,
                            1 AS branch_available,
-                           COALESCE((SELECT SUM(bps2.stock_quantity) FROM branch_product_status bps2 WHERE bps2.product_id = p.id), 0) AS branch_stock
+                           COALESCE((SELECT SUM(bps2.stock_quantity) FROM branch_product_status bps2 WHERE bps2.product_id = p.id), 0) AS branch_stock,
+                           p.expiry_date AS branch_expiry_date
                     FROM products p 
                     LEFT JOIN categories c ON p.category_id = c.id
                     ORDER BY p.is_combo DESC, p.id DESC";
@@ -200,7 +202,8 @@ class ProductModel {
         $bid = max(1, (int)$branchId);
         $sql = "SELECT p.*,
                        COALESCE(bps.is_available, 1) AS branch_available,
-                       COALESCE(bps.stock_quantity, 0) AS branch_stock
+                       COALESCE(bps.stock_quantity, 0) AS branch_stock,
+                       COALESCE(bps.expiry_date, p.expiry_date) AS branch_expiry_date
                 FROM products p
                 LEFT JOIN branch_product_status bps ON bps.product_id = p.id AND bps.branch_id = :branch_id
                 WHERE p.id = :id LIMIT 1";

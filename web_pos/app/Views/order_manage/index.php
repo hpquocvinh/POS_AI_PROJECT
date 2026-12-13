@@ -89,6 +89,14 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
             </div>
         </div>
 
+        <!-- Điều hướng nghiệp vụ: nội dung chỉ tải khi mở tab -->
+        <ul class="nav nav-tabs om-workflow-tabs mb-3" id="omWorkflowTabs" role="tablist">
+            <li class="nav-item" role="presentation"><button class="nav-link active" id="om-tab-orders" data-bs-toggle="tab" data-bs-target="#om-pane-orders" type="button" role="tab"><i class="fa-solid fa-receipt me-2"></i>Đơn hàng</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="om-tab-cancel" data-bs-toggle="tab" data-bs-target="#om-pane-cancel" type="button" role="tab"><i class="fa-solid fa-clipboard-check me-2"></i>Hủy đơn</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="om-tab-reservations" data-bs-toggle="tab" data-bs-target="#om-pane-reservations" type="button" role="tab"><i class="fa-solid fa-calendar-check me-2"></i>Đặt bàn</button></li>
+        </ul>
+        <div class="tab-content" id="omWorkflowTabContent">
+        <div class="tab-pane fade show active" id="om-pane-orders" role="tabpanel" aria-labelledby="om-tab-orders">
         <!-- KHỐI BẢNG DỮ LIỆU & THANH LỌC ĐA ĐIỀU KIỆN -->
         <div class="bg-white border rounded-4 shadow-sm overflow-hidden">
 
@@ -174,30 +182,40 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
                 </nav>
             </div>
         </div>
-    </div>
-</div>
-
-<div class="bg-white border rounded-4 shadow-sm overflow-hidden mt-4 mb-4">
+        </div><!-- /tab đơn hàng -->
+        <div class="tab-pane fade" id="om-pane-cancel" role="tabpanel" aria-labelledby="om-tab-cancel">
+<div class="bg-white border rounded-4 shadow-sm overflow-hidden mb-4">
     <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div><h6 class="fw-bold mb-1"><i class="fa-solid fa-clipboard-check text-danger me-2"></i>Yêu Cầu Hủy Đơn</h6><small class="text-muted">Thu ngân gửi lý do; Admin/Manager phê duyệt hoặc từ chối. Đơn quá 24 giờ không được hủy.</small></div>
-        <button class="btn btn-outline-primary btn-sm rounded-3 fw-bold" type="button" onclick="loadCancelRequests()"><i class="fa-solid fa-rotate me-1"></i>Làm mới</button>
+        <div><h6 class="fw-bold mb-1"><i class="fa-solid fa-clipboard-check text-danger me-2"></i>Yêu Cầu & Lịch Sử Hủy Đơn</h6><small class="text-muted">Thu ngân gửi lý do; Admin/Manager duyệt hoặc từ chối. Các yêu cầu đã xử lý được lưu tại đây.</small></div>
+        <button class="btn btn-outline-primary btn-sm rounded-3 fw-bold" type="button" onclick="loadCancelRequests(); loadCancelledOrders();"><i class="fa-solid fa-rotate me-1"></i>Làm mới</button>
     </div>
+    <div class="p-3 pb-2"><div class="fw-bold small text-dark mb-2">Yêu cầu hủy từ Thu ngân</div>
     <div class="table-responsive"><table class="table table-hover align-middle mb-0" style="font-size:13px">
         <thead class="table-light"><tr><th>Thời gian</th><th>Mã đơn</th><th>Người yêu cầu</th><th>Lý do</th><th class="text-center">Trạng thái</th><th class="text-end">Xử lý</th></tr></thead>
-        <tbody id="om-cancel-requests-tbody"><tr><td colspan="6" class="text-center py-4 text-muted">Đang tải yêu cầu...</td></tr></tbody>
-    </table></div>
+        <tbody id="om-cancel-requests-tbody"><tr><td colspan="6" class="text-center py-4 text-muted">Chưa tải yêu cầu hủy.</td></tr></tbody>
+    </table></div></div>
+    <div class="p-3 pt-1"><div class="fw-bold small text-dark mb-2">Hóa đơn đã hủy / hoàn tiền</div>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0" style="font-size:13px">
+        <thead class="table-light"><tr><th>Thời gian</th><th>Mã đơn</th><th>Chi nhánh</th><th>Người xử lý</th><th class="text-end">Giá trị</th><th>Lý do hủy</th></tr></thead>
+        <tbody id="om-cancelled-orders-tbody"><tr><td colspan="6" class="text-center py-4 text-muted">Chưa tải lịch sử hóa đơn hủy.</td></tr></tbody>
+    </table></div></div>
 </div>
-
-<div class="bg-white border rounded-4 shadow-sm overflow-hidden mt-4 mb-4">
+        </div><!-- /tab yêu cầu & lịch sử hủy -->
+        <div class="tab-pane fade" id="om-pane-reservations" role="tabpanel" aria-labelledby="om-tab-reservations">
+<div class="bg-white border rounded-4 shadow-sm overflow-hidden mb-4">
     <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div><h6 class="fw-bold mb-1"><i class="fa-solid fa-calendar-check text-primary me-2"></i>Lịch Đặt Bàn & Lịch Sử Hủy</h6>
-        <small class="text-muted">Lịch tạo tại POS, check-in, hoàn tất và hủy lịch đều hiển thị tại đây.</small></div>
+        <div><h6 class="fw-bold mb-1"><i class="fa-solid fa-calendar-check text-primary me-2"></i>Danh Sách Đặt Bàn</h6>
+        <small class="text-muted">Theo dõi lịch đặt, check-in, hoàn tất và lịch đã hủy tại đây.</small></div>
         <button class="btn btn-outline-primary btn-sm rounded-3 fw-bold" type="button" onclick="loadOrderReservations()"><i class="fa-solid fa-rotate me-1"></i>Làm mới</button>
     </div>
     <div class="table-responsive"><table class="table table-hover align-middle mb-0" style="font-size:13px">
         <thead class="table-light"><tr><th>Thời gian hẹn</th><th>Chi nhánh / Khu vực / Bàn</th><th>Khách hàng</th><th class="text-center">Số khách</th><th class="text-center">Trạng thái</th><th>Lý do hủy / Ghi chú</th></tr></thead>
         <tbody id="om-reservations-tbody"><tr><td colspan="6" class="text-center py-4 text-muted">Đang tải lịch đặt bàn...</td></tr></tbody>
     </table></div>
+</div>
+        </div><!-- /tab đặt bàn -->
+        </div><!-- /tab-content -->
+    </div>
 </div>
 
 <!-- 4. MODAL CHI TIẾT ĐƠN HÀNG & IN LẠI HÓA ĐƠN -->

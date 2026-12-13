@@ -564,11 +564,13 @@ class CustomerController extends Controller {
             exit;
         }
 
-        // === CẤU HÌNH GMAIL SMTP CỦA QUÁN ===
-        $smtpUser = 'hpqvinh1204@gmail.com';   
-        $smtpPass = 'bckd btdy hpoz pyce';           
-        $shopName = 'SMART F&B COFFEE & TEA';
-        // ====================================
+        $smtpUser = SMTP_USER;
+        $smtpPass = SMTP_PASS;
+        $shopName = SMTP_FROM_NAME;
+
+        if ($smtpUser === '' || $smtpPass === '') {
+            $this->jsonResponse(['success' => false, 'message' => 'Chưa cấu hình thông tin gửi email. Vui lòng liên hệ quản trị viên.'], 503);
+        }
 
         try {
             $db = Database::getInstance();
@@ -704,10 +706,12 @@ class CustomerController extends Controller {
             if ($sent === true) {
                 echo json_encode(['success' => true, 'message' => "Đã gửi thư chúc mừng sinh nhật tới {$toEmail}!"]);
             } else {
-                echo json_encode(['success' => false, 'message' => 'Lỗi gửi SMTP: ' . $sent]);
+                error_log('Birthday email SMTP failure: ' . $sent);
+                echo json_encode(['success' => false, 'message' => 'Không thể gửi email lúc này. Vui lòng kiểm tra cấu hình SMTP.']);
             }
         } catch (Exception $e) {
-            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            error_log('Birthday email processing failed: ' . $e->getMessage());
+            echo json_encode(['success' => false, 'message' => 'Không thể xử lý gửi email lúc này. Vui lòng thử lại sau.']);
         }
         exit;
     }

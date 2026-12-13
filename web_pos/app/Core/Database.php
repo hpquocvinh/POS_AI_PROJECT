@@ -11,7 +11,9 @@ class Database {
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC
             ]);
         } catch (PDOException $e) {
-            die("Lỗi kết nối CSDL: " . $e->getMessage());
+            error_log('Database connection failed: ' . $e->getMessage());
+            http_response_code(500);
+            die('Không thể kết nối cơ sở dữ liệu. Vui lòng kiểm tra cấu hình hoặc nhật ký máy chủ.');
         }
     }
 

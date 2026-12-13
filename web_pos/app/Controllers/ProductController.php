@@ -166,7 +166,7 @@ class ProductController extends Controller {
                 'cost_price'          => $cost_price,
                 'stock_quantity'      => $baseStockQuantity,
                 'min_stock'           => $min_stock,
-                'nearest_expiry_date' => !empty($expiry_date) ? $expiry_date : null
+                'nearest_expiry_date' => $expiry_date !== '' ? $expiry_date : null
             ];
 
             if ($this->ingredientModel->createIngredient($data, max(1, $targetBranch), $this->getCurrentUserName())) {
@@ -323,6 +323,46 @@ class ProductController extends Controller {
     /**
      * API cập nhật lại Hạn sử dụng (HSD) của từng lô FEFO
      */
+    public function updateDirectProductExpiry() {
+        $this->requireManagerOrAdmin(true);
+        header('Content-Type: application/json; charset=utf-8');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->jsonResponse(['success' => false, 'message' => 'Phương thức không hợp lệ.'], 405);
+        }
+
+        $branchId = $this->getActiveBranchId();
+        $productId = (int)($_POST['product_id'] ?? 0);
+        $expiryDate = trim($_POST['expiry_date'] ?? '');
+        if ($branchId <= 0 || $productId <= 0) {
+            $this->jsonResponse(['success' => false, 'message' => 'Hãy chọn một chi nhánh cụ thể và sản phẩm hợp lệ.'], 422);
+        }
+        if ($expiryDate !== '') {
+            $date = DateTime::createFromFormat('!Y-m-d', $expiryDate);
+            if (!$date || $date->format('Y-m-d') !== $expiryDate) {
+                $this->jsonResponse(['success' => false, 'message' => 'Ngày HSD không hợp lệ.'], 422);
+            }
+        } else {
+            $expiryDate = null;
+        }
+
+        $product = $this->productModel->getProductById($productId, $branchId);
+        if (!$product || (int)$product->manage_stock !== 1 || (int)$product->is_combo === 1) {
+            $this->jsonResponse(['success' => false, 'message' => 'Chỉ được cập nhật HSD cho sản phẩm quản lý tồn thành phẩm trực tiếp.'], 422);
+        }
+
+        try {
+            $db = Database::getInstance();
+            $stmt = $db->prepare("INSERT INTO branch_product_status (branch_id, product_id, is_available, stock_quantity, expiry_date) VALUES (?, ?, 1, 0, ?) ON DUPLICATE KEY UPDATE expiry_date = VALUES(expiry_date)");
+            $stmt->execute([$branchId, $productId, $expiryDate]);
+            $label = $expiryDate ? date('d/m/Y', strtotime($expiryDate)) : 'theo HSD mặc định của sản phẩm';
+            AuditLogger::log('PRODUCT', 'UPDATE_DIRECT_PRODUCT_EXPIRY', "Cập nhật HSD {$product->product_name} tại chi nhánh: {$label}", $product->product_code, 'normal', ['expiry_date' => $expiryDate], $branchId);
+            $this->jsonResponse(['success' => true, 'message' => 'Đã cập nhật HSD sản phẩm tại chi nhánh.']);
+        } catch (Throwable $e) {
+            error_log('Direct product expiry update failed: ' . $e->getMessage());
+            $this->jsonResponse(['success' => false, 'message' => 'Không thể cập nhật HSD sản phẩm lúc này.'], 500);
+        }
+    }
+
     public function updateBatchExpiry() {
         $this->requireManagerOrAdmin(true);
         header('Content-Type: application/json');
@@ -416,7 +456,6 @@ class ProductController extends Controller {
             $conversion_rate = (float)($_POST['conversion_rate'] ?? 1);
             $cost_price      = (float)($_POST['cost_price'] ?? 0);
             $min_stock       = (float)($_POST['min_stock'] ?? 0);
-            $expiry_date     = trim($_POST['nearest_expiry_date'] ?? '');
 
             if ($id <= 0 || empty($code) || empty($name) || empty($category_id) || empty($unit)) {
                 $_SESSION['error'] = "Vui lòng điền đầy đủ thông tin bắt buộc!";
@@ -443,8 +482,7 @@ class ProductController extends Controller {
                 'purchase_unit'       => $purchase_unit,
                 'conversion_rate'     => $conversion_rate,
                 'cost_price'          => $cost_price,
-                'min_stock'           => $min_stock,
-                'nearest_expiry_date' => !empty($expiry_date) ? $expiry_date : null
+                'min_stock'           => $min_stock
             ];
 
             if ($this->ingredientModel->updateIngredient($id, $data)) {

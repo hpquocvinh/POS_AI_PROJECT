@@ -1,0 +1,6 @@
+web_pos/config/local.php
+ai_module/.env
+__pycache__/
+*.py[cod]
+ai_module/.venv/
+/web_pos/config/local.php

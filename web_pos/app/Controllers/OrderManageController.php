@@ -149,6 +149,32 @@ class OrderManageController extends Controller {
         }
     }
 
+    // Lịch sử hóa đơn đã hủy/hoàn tiền, tách khỏi danh sách yêu cầu chờ duyệt.
+    public function getCancelledOrders() {
+        header('Content-Type: application/json; charset=utf-8');
+        if (!in_array($this->getCurrentRole(), ['admin','manager','cashier'], true)) {
+            $this->jsonResponse(['success' => false, 'message' => 'Không có quyền truy cập.'], 403);
+        }
+        try {
+            $db = Database::getInstance();
+            $branchId = $this->getActiveBranchId();
+            $sql = "SELECT o.id, o.order_code, o.created_at, o.final_amount, o.cancel_reason,
+                           o.order_status, b.branch_name, u.fullname AS cashier_name
+                    FROM orders o
+                    LEFT JOIN branches b ON b.id = o.branch_id
+                    LEFT JOIN users u ON u.id = o.user_id
+                    WHERE o.order_status IN ('cancelled','refunded')";
+            $params = [];
+            if ($branchId > 0) { $sql .= " AND o.branch_id = ?"; $params[] = $branchId; }
+            $sql .= " ORDER BY o.created_at DESC LIMIT 300";
+            $st = $db->prepare($sql);
+            $st->execute($params);
+            $this->jsonResponse(['success' => true, 'orders' => $st->fetchAll(PDO::FETCH_ASSOC)]);
+        } catch (Throwable $e) {
+            $this->jsonResponse(['success' => false, 'message' => 'Không thể tải lịch sử hóa đơn đã hủy.'], 500);
+        }
+    }
+
     // Danh sách yêu cầu hủy; dữ liệu luôn giới hạn theo chi nhánh được phép xem.
     public function getCancelRequests() {
         if (!in_array($this->getCurrentRole(), ['admin','manager','cashier'], true)) $this->jsonResponse(['success'=>false,'message'=>'Không có quyền truy cập.'],403);
@@ -168,7 +194,7 @@ class OrderManageController extends Controller {
         }
     }
 
-    // Admin/Manager duyệt hoặc từ chối yêu cầu; phê duyệt sẽ chạy đầy đủ nghiệp vụ hoàn tồn/điểm.
+    // Admin/Manager duyệt hoặc từ chối yêu cầu; phê duyệt cập nhật đơn và điểm, không tự hoàn kho.
     public function reviewCancelRequest() {
         if (!in_array($this->getCurrentRole(), ['admin','manager'], true)) $this->jsonResponse(['success'=>false,'message'=>'Chỉ Admin/Manager được duyệt yêu cầu hủy.'],403);
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
