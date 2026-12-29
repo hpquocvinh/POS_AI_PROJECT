@@ -10,7 +10,7 @@ def run(args):
     r=subprocess.run(args,cwd=ROOT)
     failed|=r.returncode!=0
     return r.returncode
-run([sys.executable,'-m','unittest','discover','-s','tests','-p','test_*.py','-v'])
+run([sys.executable,'-m','pytest','tests','-v'])
 env=os.environ.copy();env['PYTHONPATH']=str(ROOT/'ai_module')+os.pathsep+env.get('PYTHONPATH','')
 if importlib.util.find_spec('coverage'):
     p=subprocess.run([sys.executable,'-m','coverage','run','--source=app','-m','unittest','discover','-s','ai_module/tests','-v'],env=env,cwd=ROOT)
