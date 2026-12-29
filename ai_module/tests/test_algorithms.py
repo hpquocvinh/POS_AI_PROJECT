@@ -78,16 +78,16 @@ class DemandTests(unittest.TestCase):
             if "FROM ingredient_batches" in sql: return [{"branch_id":1,"ingredient_id":1,"remaining_qty":5,"expiry_date":last+timedelta(days=30)}]
             if "FROM branches" in sql: return [{"id":1,"branch_name":"Chi nhánh 1"}]
             raise AssertionError(sql)
-                today = last + timedelta(days=2)
-        with patch.object(ai,"fetch_all",side_effect=fetch),          patch.object(ai,"business_today",return_value=today):
+        today = last + timedelta(days=2)
+        with patch.object(ai,'fetch_all',side_effect=fetch), patch.object(ai,'business_today',return_value=today):
             result = ai.forecast_demand(1,7,90)
-        self.assertEqual(result["status"],"ok")
-        product = result["product_forecasts"][0]
-        self.assertEqual(product["predictions"][0]["date"],today.isoformat())
-        self.assertEqual(product["history_gap_days"],6)
-        self.assertTrue(all(x["actual"] == 13 for x in product["backtest"]))
-        self.assertEqual(product["branch_name"],"Chi nhánh 1")
-        self.assertAlmostEqual(result["ingredient_reorder_suggestions"][0]["forecast_demand"],2*sum(x["predicted"] for x in product["predictions"]),places=2)
+        self.assertEqual(result['status'],'ok')
+        product = result['product_forecasts'][0]
+        self.assertEqual(product['predictions'][0]['date'],today.isoformat())
+        self.assertEqual(product['history_gap_days'],6)
+        self.assertTrue(all(x['actual'] == 13 for x in product['backtest']))
+        self.assertEqual(product['branch_name'],'Chi nhánh 1')
+        self.assertAlmostEqual(result['ingredient_reorder_suggestions'][0]['forecast_demand'],2*sum(x['predicted'] for x in product['predictions']),places=2)
 
 class ForecastValidationTests(unittest.TestCase):
     def test_holdout_does_not_select_model(self):
