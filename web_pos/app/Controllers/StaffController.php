@@ -37,7 +37,10 @@ class StaffController extends Controller {
      * API chuyển đổi chi nhánh vận hành trên Header (Admin được chọn mọi CN hoặc Toàn chuỗi)
      */
     public function switchBranch() {
-        $branchId = (int)($_POST['branch_id'] ?? 1);
+        $branchId = filter_var($_POST['branch_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($branchId === false || $branchId === null || $branchId < 0) $this->jsonResponse(['success'=>false,'message'=>'Chi nhánh không hợp lệ.'],422);
+        $working = ($_POST['scope'] ?? 'report') === 'working';
+        if ($working && $branchId === 0) $this->jsonResponse(['success'=>false,'message'=>'POS cần chọn chi nhánh cụ thể.'],422);
         $role     = $this->getCurrentRole();
         $assigned = (int)($_SESSION['user']['branch_id'] ?? 1);
 
@@ -47,18 +50,19 @@ class StaffController extends Controller {
         }
 
         if ($branchId === 0) {
+            if (!isset($_SESSION['working_branch_id'])) $_SESSION['working_branch_id']=BranchContext::working($_SESSION);
             $_SESSION['current_branch_id'] = 0;
             $_SESSION['user']['branch_name'] = 'Toàn chuỗi (Tất cả CN)';
             $this->jsonResponse(['success' => true, 'branch_id' => 0, 'branch_name' => 'Toàn chuỗi (Tất cả CN)']);
         }
 
         $branch = $this->staffModel->getBranchById($branchId);
-        if (!$branch) {
+        if (!$branch || (int)$branch['status']!==1) {
             $this->jsonResponse(['success' => false, 'message' => 'Chi nhánh không tồn tại!'], 404);
         }
 
-        $_SESSION['current_branch_id'] = (int)$branch['id'];
-        $_SESSION['user']['branch_name'] = $branch['branch_name'];
+        if ($working) { $_SESSION['working_branch_id']=(int)$branch['id']; }
+        else { $_SESSION['current_branch_id']=(int)$branch['id']; $_SESSION['working_branch_id']=(int)$branch['id']; }
 
         $this->jsonResponse([
             'success'     => true,
@@ -72,12 +76,26 @@ class StaffController extends Controller {
      */
     public function detail($id = 0) {
         $this->requireRole(['admin', 'manager'], true);
-        $branchScope = $this->getCurrentRole() === 'manager' ? (int)($_SESSION['user']['branch_id'] ?? 1) : 0;
-        $detail = $this->staffModel->getStaffDetail((int)$id, $branchScope);
-        if (!$detail) {
-            $this->jsonResponse(['success' => false, 'message' => 'Không tìm thấy hồ sơ nhân viên!'], 404);
+        // Admin xem theo ngữ cảnh báo cáo; quản lý chỉ được xem chi nhánh đã gán.
+        $branchScope = $this->getActiveBranchId();
+        if ($this->getCurrentRole() !== 'admin' && $branchScope <= 0) {
+            $this->jsonResponse(['success'=>false,'message'=>'Tài khoản chưa có chi nhánh hợp lệ.'], 403);
         }
-        $this->jsonResponse(['success' => true, 'data' => $detail]);
+        // Hỗ trợ đường dẫn cũ /staff/detail/ID và URL query chuẩn.
+        $staffId = filter_var($id ?: ($_GET['id'] ?? null), FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if (!$staffId) {
+            $this->jsonResponse(['success'=>false,'message'=>'Mã nhân viên không hợp lệ.'], 400);
+        }
+        try {
+            $detail = $this->staffModel->getStaffDetail($staffId, $branchScope);
+            if (!$detail) {
+                $this->jsonResponse(['success'=>false,'message'=>'Không tìm thấy hồ sơ nhân viên trong phạm vi truy cập.'], 404);
+            }
+            $this->jsonResponse(['success'=>true,'data'=>$detail]);
+        } catch (Throwable $e) {
+            error_log('[Staff detail] ' . $e->getMessage());
+            $this->jsonResponse(['success'=>false,'message'=>'Chưa thể tải hồ sơ nhân viên. Vui lòng thử lại hoặc liên hệ quản trị viên.'], 500);
+        }
     }
 
     /**
@@ -99,8 +117,8 @@ class StaffController extends Controller {
             if ($editingId > 0 && !$this->staffModel->staffBelongsToBranch($editingId, $managerBranchId)) {
                 $this->jsonResponse(['success' => false, 'message' => 'Bạn chỉ được chỉnh sửa nhân viên thuộc chi nhánh mình quản lý.'], 403);
             }
-            if (($payload['role'] ?? '') === 'admin') {
-                $this->jsonResponse(['success' => false, 'message' => 'Quản lý chi nhánh không thể cấp quyền Quản trị viên (Admin)!'], 403);
+            if (($payload['role'] ?? '') !== 'cashier') {
+                $this->jsonResponse(['success' => false, 'message' => 'Quản lý chỉ được cấp tài khoản nhân viên và trưởng ca tại chi nhánh mình.'], 403);
             }
             if ($editingId === (int)($_SESSION['user']['id'] ?? 0) && isset($payload['status']) && (int)$payload['status'] !== 1) {
                 $this->jsonResponse(['success' => false, 'message' => 'Không thể tự khóa tài khoản đang đăng nhập!'], 400);
@@ -108,7 +126,18 @@ class StaffController extends Controller {
             $payload['branch_id'] = (int)($_SESSION['user']['branch_id'] ?? 1);
         }
 
-        $res = $this->staffModel->saveStaff($payload);
+        $editingId=(int)($payload['id']??0);
+        if ($editingId===(int)($_SESSION['user']['id']??0)) {
+            $payload['role']=$_SESSION['user']['role'];
+            $payload['branch_id']=$_SESSION['user']['branch_id'];
+            $payload['is_shift_lead']=$_SESSION['user']['is_shift_lead']??0;
+        }
+        try {
+            $res = $this->staffModel->saveStaff($payload);
+        } catch (Throwable $e) {
+            error_log('[Staff save] '.$e->getMessage());
+            $this->jsonResponse(['success'=>false,'message'=>'Không thể lưu hồ sơ. Vui lòng kiểm tra thông tin và thử lại.'],500);
+        }
         if ($res['success']) {
             $action = $res['is_new'] ? 'create_staff' : 'update_staff';
             $summary = ($res['is_new'] ? "Tạo tài khoản nhân viên mới: " : "Cập nhật hồ sơ nhân viên: ") . trim($payload['fullname'] ?? '');

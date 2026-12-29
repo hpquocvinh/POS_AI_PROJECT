@@ -83,7 +83,7 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
         <!-- TAB 1: DANH SÁCH NHÂN VIÊN -->
         <div class="tab-pane fade show active" id="tab-staff-list">
             <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
+                <table id="staffTable" class="table table-hover align-middle mb-0">
                     <thead class="table-light">
                         <tr>
                             <th>Mã NV</th>
@@ -93,7 +93,7 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
                             <th class="text-end">Đơn Đã Bán</th>
                             <th class="text-end">Doanh Thu Tạo Ra</th>
                             <th class="text-center">Trạng Thái</th>
-                            <th class="text-end">Thao Tác</th>
+                            <th class="text-center">Thao Tác</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -125,25 +125,29 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
                             </td>
                             <td class="text-end fw-bold text-success"><?= number_format($st['total_revenue']) ?>đ</td>
                             <td class="text-center">
+                                <?php if (!empty($st['is_shift_lead'])): ?><span class="badge bg-info-subtle text-info border ms-1">Trưởng ca</span><?php endif; ?>
                                 <?php if ((int)$st['status'] === 1): ?>
                                     <span class="badge bg-success-subtle text-success rounded-pill px-3">Đang hoạt động</span>
                                 <?php else: ?>
                                     <span class="badge bg-secondary-subtle text-secondary rounded-pill px-3">Đã tạm khóa</span>
                                 <?php endif; ?>
                             </td>
-                            <td class="text-end">
-                                <button class="btn btn-sm btn-light border me-1" title="Hồ sơ & Lịch sử thao tác" onclick="viewStaffDetail(<?= (int)$st['id'] ?>)">
+                            <td class="text-center staff-action-cell">
+                                <div class="staff-action-group">
+                                <button class="btn btn-sm btn-light border" title="Hồ sơ & Lịch sử thao tác" onclick="viewStaffDetail(<?= (int)$st['id'] ?>)">
                                     <i class="fa-solid fa-eye text-primary"></i>
                                 </button>
-                                <button class="btn btn-sm btn-light border me-1" title="Chỉnh sửa / Đổi mật khẩu" onclick='openStaffModal(<?= json_encode([
+                                <?php if ($currentRole === 'admin' || $st['role'] === 'cashier'): ?>
+                                <button class="btn btn-sm btn-light border" title="Chỉnh sửa / Đổi mật khẩu" onclick='openStaffModal(<?= json_encode([
                                     "id" => $st["id"],
                                     "username" => $st["username"],
                                     "fullname" => $st["fullname"],
                                     "phone" => $st["phone"] ?? "",
                                     "role" => $st["role"],
+                                    "is_shift_lead" => $st["is_shift_lead"] ?? 0,
                                     "branch_id" => $st["branch_id"],
                                     "status" => $st["status"]
-                                ], JSON_UNESCAPED_UNICODE) ?>)'>
+                                ], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP) ?>)'>
                                     <i class="fa-solid fa-pen text-dark"></i>
                                 </button>
                                 <?php if ((int)$st['id'] !== (int)($_SESSION['user']['id'] ?? 0)): ?>
@@ -151,6 +155,8 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
                                     <i class="fa-solid <?= (int)$st['status'] === 1 ? 'fa-lock text-danger' : 'fa-unlock text-success' ?>"></i>
                                 </button>
                                 <?php endif; ?>
+                                <?php endif; ?>
+                                </div>
                             </td>
                         </tr>
                         <?php endforeach; ?>
@@ -207,7 +213,7 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
             </div>
 
             <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
+                <table id="auditLogsTable" class="table table-hover align-middle mb-0">
                     <thead class="table-light">
                         <tr>
                             <th style="width: 155px;">Thời Gian</th>
@@ -268,7 +274,7 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
                         <div class="d-flex justify-content-between align-items-center pt-2 border-top mt-2">
                             <span class="small fw-semibold text-secondary"><i class="fa-solid fa-users me-1"></i> <?= (int)$br['active_staff_count'] ?> nhân sự đang làm việc</span>
                             <?php if ($currentRole === 'admin'): ?>
-                            <button class="btn btn-sm btn-outline-primary rounded-pill px-3" onclick='openBranchModal(<?= json_encode($br, JSON_UNESCAPED_UNICODE) ?>)'>
+                            <button class="btn btn-sm btn-outline-primary rounded-pill px-3" onclick='openBranchModal(<?= json_encode($br, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP) ?>)'>
                                 <i class="fa-solid fa-pen me-1"></i> Sửa chi nhánh
                             </button>
                             <?php endif; ?>
@@ -306,15 +312,15 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
                             <input type="text" class="form-control" name="username" id="staff-username" required placeholder="VD: thungan02">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label fw-semibold small">Mật Khẩu <span class="text-muted fw-normal" id="pwd-hint">(Mặc định: 123456)</span></label>
-                            <input type="password" class="form-control" name="password" id="staff-password" placeholder="Nhập để cấp/đổi mật khẩu">
+                            <label class="form-label fw-semibold small">Mật Khẩu <span class="text-muted fw-normal" id="pwd-hint">(Tối thiểu 8 ký tự)</span></label>
+                            <div class="input-group"><input type="password" class="form-control" name="password" id="staff-password" autocomplete="new-password" placeholder="Nhập mật khẩu mới"><button type="button" class="btn btn-outline-secondary" id="staff-pwd-toggle" aria-label="Hiện mật khẩu đang nhập"><i class="fa-solid fa-eye"></i></button></div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-semibold small">Vai Trò Phân Quyền</label>
                             <select class="form-select" name="role" id="staff-role">
                                 <option value="cashier">Thu ngân POS (Cashier)</option>
-                                <option value="manager">Quản lý cửa hàng (Manager)</option>
                                 <?php if ($currentRole === 'admin'): ?>
+                                <option value="manager">Quản lý cửa hàng</option>
                                 <option value="admin">Quản trị viên chuỗi (Admin)</option>
                                 <?php endif; ?>
                             </select>
@@ -328,6 +334,13 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
                                     </option>
                                 <?php endforeach; ?>
                             </select>
+                        </div>
+                        <div class="col-12" id="shiftLeadOptionWrap">
+                            <div class="form-check form-switch border rounded-3 p-3 ps-5">
+                                <input class="form-check-input" type="checkbox" name="is_shift_lead" id="staff-is-shift-lead" value="1">
+                                <label class="form-check-label fw-semibold" for="staff-is-shift-lead">Trưởng ca</label>
+                                <div class="form-text">Chỉ áp dụng cho Thu ngân. Được nhập lô nguyên liệu, kiểm kê và điều chỉnh tồn thành phẩm tại chi nhánh; không được sửa giá, BOM, HSD lô hoặc xuất hủy.</div>
+                            </div>
                         </div>
                     </div>
                 </div>

@@ -7,11 +7,14 @@ class DashboardController extends Controller {
         }
 
         $role = $this->getCurrentRole();
-        $branchId = $role === 'admin'
-            ? (isset($_GET['branch_id']) ? max(0, (int)$_GET['branch_id']) : $this->getActiveBranchId())
-            : (int)($_SESSION['user']['branch_id'] ?? 1);
+        $branchId = $this->getActiveBranchId();
+        if ($role !== 'admin') {
+            $branchId = (int)($_SESSION['user']['branch_id'] ?? 1);
+        }
 
         $model = $this->model('DashboardModel');
+        $rangeDays = max(7, min(365, (int)($_GET['days'] ?? 7)));
+        if (!in_array($rangeDays, [7, 14, 15, 30, 90, 180, 365], true)) $rangeDays = 7;
         $branches = [];
         if ($role === 'admin') {
             $staffModel = $this->model('StaffModel');
@@ -27,11 +30,12 @@ class DashboardController extends Controller {
             'branchId' => $branchId,
             'branches' => $branches,
             'summary' => $model->getSummary($branchId),
-            'revenueTrend' => $model->getRevenueTrend($branchId, 7),
-            'topProducts' => $model->getTopProducts($branchId, 5),
+            'rangeDays' => $rangeDays,
+            'revenueTrend' => $model->getRevenueTrend($branchId, $rangeDays),
+            'topProducts' => $model->getTopProducts($branchId, 5, $rangeDays),
             'inventoryAlerts' => $model->getInventoryAlerts($branchId, 8),
             'nearExpiryBatches' => $model->getNearExpiryBatches($branchId, 7, 8),
-            'cancellationSummary' => $model->getCancellationSummary($branchId)
+            'cancellationSummary' => $model->getCancellationSummary($branchId, $rangeDays)
         ]);
     }
 }

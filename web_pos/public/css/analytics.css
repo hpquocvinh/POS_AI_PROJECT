@@ -1,0 +1,49 @@
+/* Thành phần trình bày báo cáo và biểu đồ phân tích, dùng chung Dashboard và trang báo cáo. */
+.r3-ai-panel{min-width:0;align-self:start;background:#fff;border:1px solid #e2e8f0;border-radius:13px;padding:17px}
+.r3-ai-panel h6{font-weight:700;font-size:14px;margin:0}
+.r3-ai-panel h5{font-size:15px;font-weight:700;margin:0 0 12px}
+.r3-ai-section{margin-top:18px;padding-top:16px;border-top:1px solid #e2e8f0}
+.r3-ai-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.r3-ai-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}
+.r3-ai-stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:11px;padding:12px;min-width:0}
+.r3-ai-stat strong{display:block;font-size:19px;color:#1e293b;overflow-wrap:anywhere;line-height:1.4}
+.r3-ai-stat span{font-size:11px;color:#64748b;display:block}
+.r3-ai-stat small{font-size:11px;color:#475569}
+.r3-ai-notice{border-radius:9px;background:#f8fafc;color:#475569;padding:10px 12px;font-size:12px;margin:10px 0}
+.r3-ai-notice.warn{background:#fffbeb;color:#92400e}.r3-ai-notice.error{background:#fef2f2;color:#991b1b}.r3-ai-notice.good{background:#ecfdf5;color:#065f46}
+.r3-ai-panel details{border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:12px}
+.r3-ai-panel summary{cursor:pointer;color:#4338ca;font-weight:650}
+.r3-ai-panel .table{font-size:12px;vertical-align:middle;margin:8px 0 0}
+.r3-ai-panel .table th{font-size:11px;color:#64748b;text-transform:none;white-space:normal}
+.r3-ai-panel .table td{padding:8px 5px;overflow-wrap:anywhere}
+.r3-stock-row{padding:10px 0;border-bottom:1px solid #e2e8f0}
+.r3-stock-row:last-child{border-bottom:0}
+.r3-stock-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;font-size:12px}
+.r3-stock-bar{height:7px;background:#fee2e2;border-radius:12px;overflow:hidden;margin:8px 0 5px}
+.r3-stock-fill{height:100%;background:#059669;border-radius:12px}.r3-stock-fill.short{background:#f59e0b}
+.r3-stock-values{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#64748b;font-size:11px}
+.r3-ai-definition{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;font-size:13px}
+.r3-ai-definition>div{border:1px solid #e2e8f0;background:#f8fafc;border-radius:10px;padding:12px}
+.r3-ai-definition strong{display:block;color:#334155;margin-bottom:4px}
+.r3-ai-pair{border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin:8px 0;font-size:13px}
+.r3-ai-pair-metrics{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
+.r3-ai-pair-metrics span{background:#f1f5f9;padding:4px 7px;border-radius:6px;font-size:11px;color:#334155}
+
+@media(max-width:650px){.r3-ai-grid{grid-template-columns:1fr}}
+
+/* Thẻ combo có thể chuyển sang biểu mẫu tạo món; dùng chung hai màn hình. */
+.r4-combo-card{border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin:10px 0;background:white;color:#1e293b}
+.r4-combo-title{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+.r4-combo-icon{display:grid;place-items:center;background:#eef2ff;color:#4f46e5;border-radius:10px;width:38px;height:38px;flex:none}
+.r4-combo-metrics,.r4-combo-money{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:10px 0}
+.r4-combo-metrics>div,.r4-combo-money>div{background:#f8fafc;border-radius:8px;padding:9px;min-width:0;overflow-wrap:anywhere}
+.r4-combo-card small{display:block;color:#64748b;font-size:11px;margin-bottom:3px}
+.r4-combo-card strong{font-size:14px}
+.r4-revenue-summary{margin-top:auto;padding-top:16px;border-top:1px solid #e2e8f0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.r4-revenue-summary .r3-ai-stat{min-height:80px}
+.r4-order-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;align-items:end;margin:10px 0 5px}
+.r4-order-week>div{text-align:center;font-size:10px;color:#64748b}
+.r4-order-week .r4-mini-track{height:35px;display:flex;align-items:flex-end;justify-content:center;background:#f1f5f9;border-radius:4px;overflow:hidden}
+.r4-order-week .r4-mini-track span{background:#818cf8;width:68%;border-radius:3px 3px 0 0}
+.r4-order-week>div:last-child .r4-mini-track span{background:#4f46e5}
+.r4-order-week strong{display:block;color:#334155;font-size:11px}

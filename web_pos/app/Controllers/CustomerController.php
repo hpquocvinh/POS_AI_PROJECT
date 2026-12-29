@@ -2,11 +2,8 @@
 // app/Controllers/CustomerController.php
 
 class CustomerController extends Controller {
-    private $customerModel;
-
     public function __construct() {
         date_default_timezone_set('Asia/Ho_Chi_Minh');
-        $this->customerModel = $this->model('CustomerModel');
     }
 
 
@@ -17,98 +14,21 @@ class CustomerController extends Controller {
 
     public function index() {
         $this->view('customer/index', [
-            'isAdmin' => $this->isAdminRole()
+            'isAdmin' => $this->isAdminRole(), 'canAdjust' => in_array($this->getCurrentRole(),['admin','manager'],true)
         ]);
-    }
-
-    // API lịch sử đặt bàn/hủy lịch; Admin xem theo chi nhánh Header hoặc toàn chuỗi, nhân viên bị khóa theo CN được giao.
-    public function getReservations() {
-        header('Content-Type: application/json; charset=utf-8');
-        try {
-            $branchId = $this->getActiveBranchId();
-            $rows = $this->customerModel->getReservationHistory($branchId, 300);
-            echo json_encode(['success' => true, 'reservations' => $rows, 'branch_id' => $branchId], JSON_UNESCAPED_UNICODE);
-        } catch (Throwable $e) {
-            http_response_code(500);
-            echo json_encode(['success' => false, 'message' => 'Không thể tải lịch sử đặt bàn.'], JSON_UNESCAPED_UNICODE);
-        }
-        exit;
     }
 
     // API 1: Lấy thống kê KPI (Tổng TV, Khách mới tháng này, VIP/Diamond, Tỷ lệ quay lại) + Danh sách
     public function getCustomers() {
         header('Content-Type: application/json');
         try {
-            $db = Database::getInstance();
             $keyword = trim($_GET['q'] ?? '');
             $rank    = trim($_GET['rank'] ?? 'ALL');
             $sort    = trim($_GET['sort'] ?? 'spend_desc');
 
-            $kpiStmt = $db->query("SELECT 
-                COUNT(*) AS total_members,
-                SUM(CASE WHEN YEAR(created_at) = YEAR(CURDATE()) AND MONTH(created_at) = MONTH(CURDATE()) THEN 1 ELSE 0 END) AS new_this_month,
-                SUM(CASE WHEN member_rank IN ('Diamond','VIP') THEN 1 ELSE 0 END) AS vip_diamond_members
-                FROM customers");
-            $kpi = $kpiStmt->fetch(PDO::FETCH_ASSOC);
-
-            // Tính tỷ lệ khách quay lại (% khách mua từ 2 đơn completed trở lên)
-            $retStmt = $db->query("SELECT 
-                COUNT(DISTINCT customer_id) AS buyers_count,
-                SUM(CASE WHEN cnt >= 2 THEN 1 ELSE 0 END) AS repeat_buyers
-                FROM (
-                    SELECT customer_id, COUNT(*) AS cnt 
-                    FROM orders 
-                    WHERE customer_id IS NOT NULL AND order_status = 'completed' 
-                    GROUP BY customer_id
-                ) t");
-            $ret = $retStmt->fetch(PDO::FETCH_ASSOC);
-            $totalMembers = max(1, (int)($kpi['total_members'] ?? 0));
-            $repeatBuyers = (int)($ret['repeat_buyers'] ?? 0);
-            $kpi['retention_rate'] = round(($repeatBuyers / $totalMembers) * 100, 1);
-
-            $where  = [];
-            $params = [];
-
-            if ($keyword !== '') {
-                $where[]  = "(c.customer_name LIKE ? OR c.phone LIKE ?)";
-                $params[] = "%$keyword%";
-                $params[] = "%$keyword%";
-            }
-            if ($rank !== '' && $rank !== 'ALL') {
-                $where[]  = "c.member_rank = ?";
-                $params[] = $rank;
-            }
-
-            $whereSql = count($where) > 0 ? ("WHERE " . implode(" AND ", $where)) : "";
-
-            $orderSql = match ($sort) {
-                'points_desc' => "c.total_points DESC, c.lifetime_spend DESC",
-                'recent_desc' => "last_order_at DESC, c.lifetime_spend DESC",
-                'orders_desc' => "total_orders DESC, c.lifetime_spend DESC",
-                'newest'      => "c.id DESC",
-                default       => "c.lifetime_spend DESC, c.total_points DESC"
-            };
-
-            $sql = "SELECT c.*, c.birthday AS dob,
-                    COUNT(o.id) AS total_orders,
-                    MAX(o.created_at) AS last_order_at
-                    FROM customers c
-                    LEFT JOIN orders o ON o.customer_id = c.id AND o.order_status = 'completed'
-                    $whereSql
-                    GROUP BY c.id
-                    ORDER BY $orderSql";
-
-            $stmt = $db->prepare($sql);
-            $stmt->execute($params);
-            $customers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-            echo json_encode([
-                'success'   => true,
-                'kpi'       => $kpi,
-                'customers' => $customers
-            ]);
+            echo json_encode($this->model('CustomerModel')->getCustomers($keyword, $rank, $sort));
         } catch (Exception $e) {
-            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            error_log('[Hội viên] '.$e->getMessage()); echo json_encode(['success' => false, 'message' => 'Chưa thể thực hiện thao tác. Vui lòng thử lại.']);
         }
         exit;
     }
@@ -123,129 +43,9 @@ class CustomerController extends Controller {
                 exit;
             }
 
-            $db = Database::getInstance();
-            $stmt = $db->prepare("SELECT *, birthday AS dob FROM customers WHERE id = ?");
-            $stmt->execute([$id]);
-            $customer = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$customer) {
-                echo json_encode(['success' => false, 'message' => 'Không tìm thấy khách hàng!']);
-                exit;
-            }
-
-            // 1. Lịch sử 40 đơn hàng gần nhất
-            $stmtOrders = $db->prepare("SELECT id, order_code, order_type, final_amount, discount, points_earned, points_redeemed, payment_method, created_at
-                                        FROM orders 
-                                        WHERE customer_id = ? 
-                                        ORDER BY id DESC LIMIT 40");
-            $stmtOrders->execute([$id]);
-            $orders = $stmtOrders->fetchAll(PDO::FETCH_ASSOC);
-
-            // 2. Thống kê Insights khách hàng
-            $stmtStat = $db->prepare("SELECT 
-                COUNT(*) AS total_orders,
-                COALESCE(AVG(final_amount), 0) AS avg_order_value,
-                COALESCE(SUM(points_redeemed), 0) AS total_redeemed,
-                MAX(created_at) AS last_visit
-                FROM orders WHERE customer_id = ? AND order_status = 'completed'");
-            $stmtStat->execute([$id]);
-            $stats = $stmtStat->fetch(PDO::FETCH_ASSOC);
-
-            // Top 5 Món khách hay gọi nhất (Món tủ)
-            $stmtFav = $db->prepare("SELECT p.product_name, SUM(od.quantity) AS total_qty, SUM(od.subtotal) AS total_spent
-                FROM order_details od
-                INNER JOIN orders o ON od.order_id = o.id
-                INNER JOIN products p ON od.product_id = p.id
-                WHERE o.customer_id = ? AND od.unit_price > 0
-                GROUP BY od.product_id
-                ORDER BY total_qty DESC LIMIT 5");
-            $stmtFav->execute([$id]);
-            $topItems = $stmtFav->fetchAll(PDO::FETCH_ASSOC);
-            $stats['favorite_item'] = !empty($topItems)
-                ? ($topItems[0]['product_name'] . ' (x' . $topItems[0]['total_qty'] . ')')
-                : 'Chưa có dữ liệu';
-
-            // Lịch sử quà tặng đã đổi (Ưu tiên lấy tên quà chuẩn từ point_transactions)
-            $stmtGifts = $db->prepare("SELECT description AS reward_title, ABS(points_change) AS points_used, created_at
-                FROM point_transactions
-                WHERE customer_id = ? AND type = 'redeem_gift'
-                ORDER BY id DESC LIMIT 20");
-            $stmtGifts->execute([$id]);
-            $redeemedGifts = $stmtGifts->fetchAll(PDO::FETCH_ASSOC);
-
-            if (empty($redeemedGifts)) {
-                $stmtOldGifts = $db->prepare("SELECT 
-                        CASE 
-                            WHEN od.item_note IS NOT NULL AND od.item_note != '' THEN od.item_note
-                            ELSE CONCAT(p.product_name, ' (x', od.quantity, ')') 
-                        END AS reward_title, 
-                        0 AS points_used, 
-                        o.created_at
-                    FROM order_details od
-                    INNER JOIN orders o ON od.order_id = o.id
-                    INNER JOIN products p ON od.product_id = p.id
-                    WHERE o.customer_id = ? AND od.unit_price = 0
-                    ORDER BY o.id DESC LIMIT 20");
-                $stmtOldGifts->execute([$id]);
-                $redeemedGifts = $stmtOldGifts->fetchAll(PDO::FETCH_ASSOC);
-            }
-
-            // 3. Hợp nhất lịch sử biến động điểm (từ point_transactions + các đơn hàng cũ chưa có trong point_transactions)
-            $stmtPts = $db->prepare("SELECT id, order_id, type, points_change, balance_after, description, created_by, created_at 
-                                     FROM point_transactions WHERE customer_id = ? ORDER BY id DESC LIMIT 50");
-            $stmtPts->execute([$id]);
-            $pointLogs = $stmtPts->fetchAll(PDO::FETCH_ASSOC);
-
-            $loggedOrderIds = [];
-            foreach ($pointLogs as $pl) {
-                if (!empty($pl['order_id'])) $loggedOrderIds[(int)$pl['order_id']] = true;
-            }
-
-            foreach ($orders as $ord) {
-                $oid = (int)$ord['id'];
-                if (isset($loggedOrderIds[$oid])) continue;
-
-                $earned   = (int)($ord['points_earned'] ?? 0);
-                $redeemed = (int)($ord['points_redeemed'] ?? 0);
-                $codeStr  = $ord['order_code'] ?: ('#' . $oid);
-
-                if ($earned > 0) {
-                    $pointLogs[] = [
-                        'type'          => 'earn',
-                        'points_change' => $earned,
-                        'balance_after' => null,
-                        'description'   => 'Tích điểm đơn hàng ' . $codeStr,
-                        'created_by'    => 'POS',
-                        'created_at'    => $ord['created_at']
-                    ];
-                }
-                if ($redeemed > 0) {
-                    $pointLogs[] = [
-                        'type'          => 'redeem_bill',
-                        'points_change' => -$redeemed,
-                        'balance_after' => null,
-                        'description'   => 'Đổi điểm / Quà tại đơn ' . $codeStr,
-                        'created_by'    => 'POS',
-                        'created_at'    => $ord['created_at']
-                    ];
-                }
-            }
-
-            usort($pointLogs, function($a, $b) {
-                return strtotime($b['created_at']) <=> strtotime($a['created_at']);
-            });
-
-            echo json_encode([
-                'success'        => true,
-                'customer'       => $customer,
-                'stats'          => $stats,
-                'top_items'      => $topItems,
-                'redeemed_gifts' => $redeemedGifts,
-                'orders'         => $orders,
-                'point_logs'     => $pointLogs
-            ]);
+            echo json_encode($this->model('CustomerModel')->getCustomerDetail($id));
         } catch (Exception $e) {
-            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            error_log('[Hội viên] '.$e->getMessage()); echo json_encode(['success' => false, 'message' => 'Chưa thể thực hiện thao tác. Vui lòng thử lại.']);
         }
         exit;
     }
@@ -260,7 +60,8 @@ class CustomerController extends Controller {
         $email    = trim($data['email'] ?? '');
         $birthday = trim($data['birthday'] ?? ($data['dob'] ?? ''));
         $address  = trim($data['address'] ?? '');
-        $rank     = trim($data['member_rank'] ?? '');
+        $rank     = $this->isAdminRole() ? trim($data['member_rank'] ?? '') : '';
+        if ($rank !== '' && !in_array($rank,['Bronze','Silver','Gold','Diamond','VIP'],true)) $this->jsonResponse(['success'=>false,'message'=>'Hạng hội viên không hợp lệ.'],422);
 
         if ($name === '' || $phone === '') {
             echo json_encode(['success' => false, 'message' => 'Vui lòng nhập đầy đủ họ tên và số điện thoại!']);
@@ -320,7 +121,7 @@ class CustomerController extends Controller {
                 ]);
             }
         } catch (Exception $e) {
-            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            error_log('[Hội viên] '.$e->getMessage()); echo json_encode(['success' => false, 'message' => 'Chưa thể thực hiện thao tác. Vui lòng thử lại.']);
         }
         exit;
     }
@@ -329,10 +130,6 @@ class CustomerController extends Controller {
     public function adjustPoints() {
         $this->requireRole(['admin', 'manager'], true);
         header('Content-Type: application/json');
-        if (!$this->isAdminRole()) {
-            echo json_encode(['success' => false, 'message' => 'Tài khoản Thu ngân không có quyền điều chỉnh điểm thủ công!']);
-            exit;
-        }
 
         $data = json_decode(file_get_contents('php://input'), true);
         $customerId = (int)($data['customer_id'] ?? 0);
@@ -380,12 +177,12 @@ class CustomerController extends Controller {
             ]);
         } catch (Exception $e) {
             if (isset($db) && $db->inTransaction()) $db->rollBack();
-            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            error_log('[Hội viên] '.$e->getMessage()); echo json_encode(['success' => false, 'message' => 'Chưa thể thực hiện thao tác. Vui lòng thử lại.']);
         }
         exit;
     }
 
-    // API 5: Xuất Excel (CSV UTF-8 BOM mở chuẩn tiếng Việt - Chỉ Admin)
+    // API 5: Xuất Excel (.xlsx) - Chỉ Admin
     public function exportExcel() {
         if (!$this->isAdminRole()) {
             http_response_code(403);
@@ -402,15 +199,12 @@ class CustomerController extends Controller {
                             ORDER BY c.lifetime_spend DESC");
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        header('Content-Type: text/csv; charset=utf-8');
-        header('Content-Disposition: attachment; filename="Danh_Sach_Hoi_Vien_' . date('Ymd_Hi') . '.csv"');
-
-        $out = fopen('php://output', 'w');
-        fprintf($out, chr(0xEF).chr(0xBB).chr(0xBF)); // UTF-8 BOM cho Excel
-        fputcsv($out, ['ID', 'Họ Tên Hội Viên', 'Số Điện Thoại', 'Hạng Thẻ', 'Điểm Tiêu Dùng', 'Tổng Chi Tiêu (VNĐ)', 'Số Đơn Hàng', 'Ngày Sinh', 'Địa Chỉ', 'Ghé Quán Gần Nhất']);
+        require_once APP_PATH.'/Helpers/ReportExport.php';
+        $headers=['ID', 'Họ Tên Hội Viên', 'Số Điện Thoại', 'Hạng Thẻ', 'Điểm Tiêu Dùng', 'Tổng Chi Tiêu (VNĐ)', 'Số Đơn Hàng', 'Ngày Sinh', 'Địa Chỉ', 'Ghé Quán Gần Nhất'];
+        $records=[];
 
         foreach ($rows as $r) {
-            fputcsv($out, [
+            $records[]=[
                 $r['id'],
                 $r['customer_name'],
                 $r['phone'],
@@ -421,9 +215,9 @@ class CustomerController extends Controller {
                 $r['birthday'] ?: '',
                 $r['address'] ?: '',
                 $r['last_visit'] ?: ''
-            ]);
+            ];
         }
-        fclose($out);
+                ReportExport::send('Danh_Sach_Hoi_Vien','Danh sách hội viên toàn chuỗi',$headers,$records,[0,4,5,6]);
         exit;
     }
 
@@ -435,7 +229,7 @@ class CustomerController extends Controller {
             $stmt = $db->query("SELECT * FROM rewards ORDER BY FIELD(min_rank, 'Bronze','Silver','Gold','Diamond','VIP'), points_required ASC");
             echo json_encode(['success' => true, 'rewards' => $stmt->fetchAll(PDO::FETCH_ASSOC)]);
         } catch (Exception $e) {
-            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            error_log('[Hội viên] '.$e->getMessage()); echo json_encode(['success' => false, 'message' => 'Chưa thể thực hiện thao tác. Vui lòng thử lại.']);
         }
         exit;
     }
@@ -471,7 +265,7 @@ class CustomerController extends Controller {
                 echo json_encode(['success' => true, 'message' => 'Đã thêm quà mới vào kho POS!']);
             }
         } catch (Exception $e) {
-            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            error_log('[Hội viên] '.$e->getMessage()); echo json_encode(['success' => false, 'message' => 'Chưa thể thực hiện thao tác. Vui lòng thử lại.']);
         }
         exit;
     }
@@ -493,7 +287,7 @@ class CustomerController extends Controller {
             $db->prepare("DELETE FROM rewards WHERE id = ?")->execute([$id]);
             echo json_encode(['success' => true, 'message' => 'Đã xóa quà khỏi danh mục!']);
         } catch (Exception $e) {
-            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            error_log('[Hội viên] '.$e->getMessage()); echo json_encode(['success' => false, 'message' => 'Chưa thể thực hiện thao tác. Vui lòng thử lại.']);
         }
         exit;
     }
@@ -506,7 +300,7 @@ class CustomerController extends Controller {
             $stmt = $db->query("SELECT * FROM loyalty_settings WHERE id = 1");
             echo json_encode(['success' => true, 'settings' => $stmt->fetch(PDO::FETCH_ASSOC)]);
         } catch (Exception $e) {
-            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            error_log('[Hội viên] '.$e->getMessage()); echo json_encode(['success' => false, 'message' => 'Chưa thể thực hiện thao tác. Vui lòng thử lại.']);
         }
         exit;
     }
@@ -549,7 +343,7 @@ class CustomerController extends Controller {
             ]);
             echo json_encode(['success' => true, 'message' => 'Đã cập nhật chính sách hạng thẻ & quy đổi điểm!']);
         } catch (Exception $e) {
-            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            error_log('[Hội viên] '.$e->getMessage()); echo json_encode(['success' => false, 'message' => 'Chưa thể thực hiện thao tác. Vui lòng thử lại.']);
         }
         exit;
     }
@@ -709,56 +503,97 @@ class CustomerController extends Controller {
                 error_log('Birthday email SMTP failure: ' . $sent);
                 echo json_encode(['success' => false, 'message' => 'Không thể gửi email lúc này. Vui lòng kiểm tra cấu hình SMTP.']);
             }
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             error_log('Birthday email processing failed: ' . $e->getMessage());
             echo json_encode(['success' => false, 'message' => 'Không thể xử lý gửi email lúc này. Vui lòng thử lại sau.']);
         }
         exit;
     }
-    private function sendSmtpMail($user, $pass,$fromName, $to,$subject, $html) {$socket = @fsockopen('ssl://smtp.gmail.com', 465, $errno,$errstr, 15);
-        if (!$socket) return "Không kết nối được Gmail SMTP ($errstr)";
+    private function sendSmtpMail($user, $pass, $fromName, $to, $subject, $html) {
+        $user = trim((string)$user);
+        $to = trim((string)$to);
+        $pass = str_replace(' ', '', (string)$pass);
+        $fromName = trim(str_replace(["\r", "\n"], '', (string)$fromName));
+        $subject = trim(str_replace(["\r", "\n"], ' ', (string)$subject));
 
-        $read = function() use ($socket) {$data = '';
-            while ($str = fgets($socket, 515)) {
-                $data .=$str;
-                if (substr($str, 3, 1) === ' ') break;
-            }
-            return $data;
-        };
-        $cmd = function($c) use ($socket,$read) {
-            fwrite($socket,$c . "\r\n");
-            return $read();
-        };
-
-        $read();$cmd("EHLO localhost");
-        $cmd("AUTH LOGIN");
-        $cmd(base64_encode($user));$authRes = $cmd(base64_encode($pass));
-        if (strpos($authRes, '235') === false) {
-            fclose($socket);
-            return "Sai Gmail hoặc Mật khẩu ứng dụng (App Password)!";
+        if (!filter_var($user, FILTER_VALIDATE_EMAIL) || !filter_var($to, FILTER_VALIDATE_EMAIL) || $pass === '') {
+            return 'Cấu hình SMTP hoặc email người nhận không hợp lệ.';
         }
 
-        $cmd("MAIL FROM:<{$user}>");
-        $cmd("RCPT TO:<{$to}>");
-        $cmd("DATA");
+        $errno = 0;
+        $errstr = '';
+        $socket = @stream_socket_client('ssl://smtp.gmail.com:465', $errno, $errstr, 15, STREAM_CLIENT_CONNECT);
+        if (!$socket) {
+            return 'Không kết nối được Gmail SMTP (' . $errstr . ').';
+        }
+        stream_set_timeout($socket, 15);
 
-        $encodedSubj = '=?UTF-8?B?' . base64_encode($subject) . '?=';
-        $encodedFrom = '=?UTF-8?B?' . base64_encode($fromName) . '?=';
-        $msgId       = '<' . uniqid('smartfb_', true) . '@gmail.com>';
-        $dateHeader  = date('r');
+        $readResponse = function () use ($socket) {
+            $response = '';
+            while (($line = fgets($socket, 515)) !== false) {
+                $response .= $line;
+                if (preg_match('/^\d{3} /', $line)) return $response;
+            }
+            $meta = stream_get_meta_data($socket);
+            if (!empty($meta['timed_out'])) throw new RuntimeException('SMTP response timeout.');
+            throw new RuntimeException('SMTP connection closed before a complete response.');
+        };
+        $sendCommand = function ($command, $expectedCodes) use ($socket, $readResponse) {
+            $written = fwrite($socket, $command . "\r\n");
+            if ($written === false || $written !== strlen($command . "\r\n")) return false;
+            $response = $readResponse();
+            if (preg_match('/^(\d{3})/m', $response, $match)) {
+                return in_array((int)$match[1], (array)$expectedCodes, true) ? $response : false;
+            }
+            return false;
+        };
 
-        $headers  = "Date: {$dateHeader}\r\n";
-        $headers .= "Message-ID: {$msgId}\r\n";
-        $headers .= "From: {$encodedFrom} <{$user}>\r\n";
-        $headers .= "To: <{$to}>\r\n";
-        $headers .= "Subject: {$encodedSubj}\r\n";
-        $headers .= "MIME-Version: 1.0\r\n";
-        $headers .= "Content-Type: text/html; charset=UTF-8\r\n\r\n";
+        try {
+            if (!preg_match('/^220\b/', $readResponse())) throw new RuntimeException('SMTP greeting failed.');
+            if ($sendCommand('EHLO localhost', [250]) === false) throw new RuntimeException('SMTP EHLO failed.');
+            if ($sendCommand('AUTH LOGIN', [334]) === false) throw new RuntimeException('SMTP AUTH failed.');
+            if ($sendCommand(base64_encode($user), [334]) === false) throw new RuntimeException('SMTP username rejected.');
+            if ($sendCommand(base64_encode($pass), [235]) === false) throw new RuntimeException('Gmail rejected the App Password.');
+            if ($sendCommand('MAIL FROM:<' . $user . '>', [250]) === false) throw new RuntimeException('SMTP sender rejected.');
+            if ($sendCommand('RCPT TO:<' . $to . '>', [250, 251]) === false) throw new RuntimeException('SMTP recipient rejected.');
+            if ($sendCommand('DATA', [354]) === false) throw new RuntimeException('SMTP DATA command rejected.');
 
-        $res =$cmd($headers .$html . "\r\n.");
-        $cmd("QUIT");
-        fclose($socket);
-
-        return (strpos($res, '250') !== false) ? true : "Máy chủ từ chối gửi: $res";
+            $encodedSubject = '=?UTF-8?B?' . base64_encode($subject) . '?=';
+            $encodedFrom = '=?UTF-8?B?' . base64_encode($fromName) . '?=';
+            $messageId = '<' . bin2hex(random_bytes(12)) . '@gmail.com>';
+            $headers = [
+                'Date: ' . date('r'),
+                'Message-ID: ' . $messageId,
+                'From: ' . $encodedFrom . ' <' . $user . '>',
+                'To: <' . $to . '>',
+                'Subject: ' . $encodedSubject,
+                'MIME-Version: 1.0',
+                'Content-Type: text/html; charset=UTF-8',
+                'Content-Transfer-Encoding: 8bit',
+            ];
+            $body = implode("\r\n", $headers) . "\r\n\r\n" . str_replace(["\r\n", "\r"], "\n", (string)$html);
+            $body = str_replace(["\r\n", "\r"], "\n", $body);
+            $body = preg_replace('/(?m)^\./', '..', $body);
+            $body = str_replace("\n", "\r\n", $body);
+            $wireMessage = $body . "\r\n.\r\n";
+            $offset = 0;
+            $wireLength = strlen($wireMessage);
+            while ($offset < $wireLength) {
+                $written = fwrite($socket, substr($wireMessage, $offset));
+                if ($written === false || $written === 0) throw new RuntimeException('Could not send complete message body.');
+                $offset += $written;
+            }
+            $finalResponse = $readResponse();
+            if (!preg_match('/^250\b/', $finalResponse)) throw new RuntimeException('SMTP server rejected message.');
+            $sendCommand('QUIT', [221]);
+            fclose($socket);
+            return true;
+        } catch (Throwable $error) {
+            @fwrite($socket, "QUIT\r\n");
+            fclose($socket);
+            error_log('SMTP send failed: ' . $error->getMessage());
+            return 'Gửi email thất bại. Kiểm tra Gmail App Password và cấu hình SMTP.';
+        }
     }
+
 }

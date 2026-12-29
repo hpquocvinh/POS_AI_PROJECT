@@ -83,7 +83,7 @@ p.text-muted {
 }
 
 .nav-pills .nav-link.active {
-    background-color: var(--sa-dark) !important;
+    background-color: #4f46e5 !important;
     color: #ffffff !important;
     box-shadow: 0 4px 10px rgba(15, 23, 42, 0.15) !important;
 }
@@ -103,9 +103,9 @@ p.text-muted {
 }
 
 /* Nút chính (+ Thêm Sản Phẩm Mới, + Thêm Nguyên Liệu, Lưu, Cập nhật) */
-.btn-primary:not(.btn-sm):not(.cat-filter-pill),
+.btn-primary:not(.btn-sm):not(.cat-filter-pill):not(.app-header-action),
 .btn-success:not(.btn-sm),
-.modal .btn-primary:not(.btn-sm),
+.modal .btn-primary:not(.btn-sm):not(.app-header-action),
 .modal .btn-success:not(.btn-sm),
 .modal .btn-info:not(.btn-sm),
 .modal .btn-warning:not(.btn-sm) {
@@ -118,9 +118,9 @@ p.text-muted {
     box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12) !important;
 }
 
-.btn-primary:not(.btn-sm):not(.cat-filter-pill):hover,
+.btn-primary:not(.btn-sm):not(.cat-filter-pill):not(.app-header-action):hover,
 .btn-success:not(.btn-sm):hover,
-.modal .btn-primary:not(.btn-sm):hover,
+.modal .btn-primary:not(.btn-sm):not(.app-header-action):hover,
 .modal .btn-success:not(.btn-sm):hover,
 .modal .btn-info:not(.btn-sm):hover,
 .modal .btn-warning:not(.btn-sm):hover {
@@ -501,4 +501,53 @@ textarea.form-control,
     padding: 12px 16px !important;
     background-color: #f8fafc !important;
     border: 1px solid var(--sa-border) !important;
+}
+/* Hành động chính và tab dùng cùng một màu nhận diện. */
+.r5-app .btn-primary{--bs-btn-bg:#4f46e5;--bs-btn-border-color:#4f46e5;--bs-btn-hover-bg:#4338ca;--bs-btn-hover-border-color:#4338ca;background-color:#4f46e5!important;border-color:#4f46e5!important;color:#fff!important}
+.r5-app .btn-primary:hover{background-color:#4338ca!important}
+.r5-app .btn-outline-primary{--bs-btn-color:#4338ca;--bs-btn-border-color:#a5b4fc;--bs-btn-hover-bg:#4f46e5;--bs-btn-hover-border-color:#4f46e5}
+.r5-app .r3-workflow-tabs .nav-link:not(.active){background:transparent!important;color:#64748b!important}
+.r5-app .r3-workflow-tabs .nav-link:not(.active):hover{background:#e0e7ff!important;color:#4338ca!important}
+
+/* Nút hành động ở đầu trang có màu riêng; không dùng quy tắc nút màu tối. */
+.r5-app .btn.btn-primary.app-header-action,
+.r5-app #btnAddProductTop.btn,
+.r5-app .staff-header-card .btn.btn-outline-light,
+.r5-app .staff-header-card .btn.btn-primary {
+    --bs-btn-bg: var(--sa-primary);
+    --bs-btn-border-color: var(--sa-primary);
+    --bs-btn-hover-bg: var(--sa-primary-hover);
+    --bs-btn-hover-border-color: var(--sa-primary-hover);
+    --bs-btn-active-bg: var(--sa-primary-hover);
+    --bs-btn-active-border-color: var(--sa-primary-hover);
+    background: var(--sa-primary) !important;
+    border-color: var(--sa-primary) !important;
+    color: #fff !important;
+    border-radius: 10px !important;
+    padding: 9px 18px !important;
+    font-weight: 700 !important;
+    box-shadow: 0 4px 10px rgba(79,70,229,.18) !important;
+}
+.r5-app .btn.btn-primary.app-header-action:hover,
+.r5-app .btn.btn-primary.app-header-action:focus-visible,
+.r5-app .btn.btn-primary.app-header-action:active,
+.r5-app #btnAddProductTop.btn:hover,
+.r5-app #btnAddProductTop.btn:focus-visible,
+.r5-app #btnAddProductTop.btn:active,
+.r5-app .staff-header-card .btn.btn-outline-light:hover,
+.r5-app .staff-header-card .btn.btn-outline-light:focus-visible,
+.r5-app .staff-header-card .btn.btn-outline-light:active,
+.r5-app .staff-header-card .btn.btn-primary:hover,
+.r5-app .staff-header-card .btn.btn-primary:focus-visible,
+.r5-app .staff-header-card .btn.btn-primary:active {
+    background: var(--sa-primary-hover) !important;
+    border-color: var(--sa-primary-hover) !important;
+    color: #fff !important;
+}
+.r5-app .btn.btn-primary.app-header-action:focus-visible,
+.r5-app #btnAddProductTop.btn:focus-visible,
+.r5-app .staff-header-card .btn.btn-outline-light:focus-visible,
+.r5-app .staff-header-card .btn.btn-primary:focus-visible {
+    outline: 2px solid var(--sa-primary);
+    outline-offset: 2px;
 }

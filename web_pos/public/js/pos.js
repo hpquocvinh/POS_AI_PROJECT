@@ -1,5 +1,6 @@
 const POS_CFG = window.POS_CONFIG || { baseUrl: '', userRole: 'cashier', toppingCatId: null };
 const BASE_URL_JS = POS_CFG.baseUrl;
+const POS_STAFF_CODE = POS_CFG.staffCode || '';
 const currentUserRole = String(POS_CFG.userRole || 'cashier').toLowerCase();
 const DB_TOPPING_CAT_ID = POS_CFG.toppingCatId;
 
@@ -91,10 +92,12 @@ function calculateEarnedPoints(grandTotal, customer = null) {
 let optionModal, stickerPrintModal, checkoutModal, shiftModal, mergeTableModal, splitTableModal, reservationManagerModal, cancelReserveModal, orderHistoryModal, reprintBillModal, customAlertModal;
 
 document.addEventListener('DOMContentLoaded', function() {
+    if (window.matchMedia('(max-width: 767px)').matches) return;
     optionModal = new bootstrap.Modal(document.getElementById('productOptionModal'));
     stickerPrintModal = new bootstrap.Modal(document.getElementById('stickerPrintModal'));
     checkoutModal = new bootstrap.Modal(document.getElementById('checkoutModal'));
     shiftModal = new bootstrap.Modal(document.getElementById('shiftModal'));
+    document.getElementById('shiftModal').addEventListener('hidden.bs.modal', clearShiftFeedback);
     mergeTableModal = new bootstrap.Modal(document.getElementById('mergeTableModal'));
     splitTableModal = new bootstrap.Modal(document.getElementById('splitTableModal'));
     reservationManagerModal = new bootstrap.Modal(document.getElementById('reservationManagerModal'));
@@ -199,7 +202,7 @@ async function checkOpenShiftFromDB() {
             isStaleShift = !!res.is_stale_shift;
             currentShiftInfo = {
                 shift_id: res.shift.id,
-                cashierId: res.shift.cashier_id || 'NV01',
+                cashierId: res.shift.cashier_id || (typeof POS_STAFF_CODE !== 'undefined' ? POS_STAFF_CODE : ''),
                 shiftType: res.shift.shift_type || 'morning',
                 shiftName: res.shift.shift_name || 'Ca Sáng',
                 initialCash: parseFloat(res.shift.initial_cash || 0)
@@ -226,11 +229,6 @@ async function checkOpenShiftFromDB() {
 
             if (isStaleShift) {
                 openShiftModal();
-                const staleNotice = document.getElementById('shift-stale-notice');
-                if (staleNotice) {
-                    staleNotice.textContent = 'Ca làm việc này được mở từ ngày trước. Hệ thống đã khóa bán hàng mới. Vui lòng kiểm kê và kết ca tồn đọng để tiếp tục.';
-                    staleNotice.className = 'alert alert-danger py-2 mb-3';
-                }
             } else {
                 checkShiftTimeoutStatus();
             }
@@ -262,14 +260,14 @@ function checkShiftTimeoutStatus() {
 }
 
 function getNextReservationForTable(tid) {
-    let list = tableReservationData[tid] || [];
-    if (!Array.isArray(list) || list.length === 0) return null;
+    let list = (tableReservationData[tid] || []).filter(r=>!r.cancelPending);
+    if (!list.length) return null;
     list.sort((a, b) => new Date(`${a.date}T${a.time}`) - new Date(`${b.date}T${b.time}`));
     return list[0];
 }
 
 function fetchReservationsFromDB() {
-    fetch(BASE_URL_JS + '/order/getReservations')
+    return fetch(BASE_URL_JS + '/order/getReservations')
         .then(res => res.json())
         .then(res => {
             if (res.success && res.tables) {
@@ -295,6 +293,7 @@ function fetchReservationsFromDB() {
                             date: resDate,
                             time: resTime,
                             note: resItem.note || '',
+                            cancelPending: Number(resItem.cancel_pending) === 1,
                             isTurnaround: turnaroundTablesMap[tid] ? true : false
                         });
                     }
@@ -362,6 +361,7 @@ function hideShiftModalThen(callback) {
 }
 
 function showCustomAlert(msg, title = "Thông Báo Hệ Thống", type = "danger") {
+    if(window.smartNotice){window.smartNotice(msg,title,type);return;}
     const shiftEl = document.getElementById('shiftModal');
     const shiftNotice = document.getElementById('shift-stale-notice');
     if (shiftEl && shiftEl.classList.contains('show') && shiftNotice) {
@@ -369,6 +369,16 @@ function showCustomAlert(msg, title = "Thông Báo Hệ Thống", type = "danger
         shiftNotice.textContent = `${title}: ${msg}`;
         shiftNotice.classList.remove('d-none');
         return;
+    }
+    for(const id of ['reservationManagerModal','cancelReserveModal']){
+        const modal=document.getElementById(id);
+        if(modal?.classList.contains('show')){
+            const body=modal.querySelector('.modal-body');
+            let notice=body.querySelector('.r4-res-notice');
+            if(!notice){notice=document.createElement('div');body.prepend(notice);}
+            notice.className='r4-res-notice alert py-2 '+(type==='success'?'alert-success':type==='info'?'alert-info':type==='warning'?'alert-warning':'alert-danger');
+            notice.textContent=title+': '+msg;notice.setAttribute('role','status');return;
+        }
     }
     let circle = document.getElementById('alertIconCircle');
     let icon = document.getElementById('alertIcon');
@@ -380,6 +390,8 @@ function showCustomAlert(msg, title = "Thông Báo Hệ Thống", type = "danger
         icon.className = "bi bi-check-lg";
     } else if (type === "info") {
         icon.className = "bi bi-info-lg";
+    } else if (type === "warning") {
+        circle.classList.add("alert-warning"); icon.className="fa-solid fa-triangle-exclamation";
     } else {
         circle.classList.add("alert-danger");
         icon.className = "bi bi-exclamation-lg";
@@ -389,7 +401,7 @@ function showCustomAlert(msg, title = "Thông Báo Hệ Thống", type = "danger
     document.getElementById('alertMessage').innerText = msg;
 
     document.getElementById('alert-action-buttons').innerHTML = `
-        <button type="button" class="btn btn-dark w-100 fw-bold rounded-3 py-2 saas-btn-nowrap" data-bs-dismiss="modal">ĐỒNG Ý</button>
+        <button type="button" class="btn btn-dark w-100 fw-bold rounded-3 py-2 saas-btn-nowrap" data-bs-dismiss="modal">Đã hiểu</button>
     `;
 
     customAlertModal.show();
@@ -409,12 +421,10 @@ function removeVietnameseTones(str) {
 
 function switchOrderType(type) {
     if (isStaleShift) {
-        showCustomAlert('Ca cũ chưa được kết thúc. Vui lòng chốt ca tồn đọng trước khi bán hàng.', 'BẮT BUỘC CHỐT CA', 'danger');
         openShiftModal();
         return;
     }
     if (!isShiftOpened) {
-        showCustomAlert("Vui lòng mở ca làm việc trước khi thực hiện bán hàng!", "Yêu Cầu Mở Ca", "danger");
         openShiftModal();
         return;
     }
@@ -641,7 +651,6 @@ function addNewOnlineCard() {
 
 function selectTable(tableId, tableName) {
     if (!isShiftOpened) {
-        showCustomAlert("Vui lòng mở ca làm việc trước khi thực hiện chọn bàn!", "Yêu Cầu Mở Ca", "danger");
         openShiftModal();
         return;
     }
@@ -686,75 +695,27 @@ function selectTable(tableId, tableName) {
         let resDateTime = new Date(`${nextRes.date}T${nextRes.time}:00`);
         let diffMins = (resDateTime - now) / (1000 * 60);
 
-        if (diffMins < 0) {
-            document.getElementById('alertTitle').innerText = "Khách Đặt Bàn (Đã Quá Giờ)";
-            document.getElementById('alertMessage').innerHTML = `
-                <div class="text-start bg-light p-3 rounded-3 border mb-2" style="font-size:12.5px;">
-                    <p class="mb-1"><strong>Khách hàng:</strong> ${cName} (${cGuests} khách)</p>
-                    <p class="mb-1"><strong>Số điện thoại:</strong> ${cPhone}</p>
-                    <p class="mb-1"><strong>Giờ hẹn:</strong> ${rTime} (${nextRes.date})</p>
-                    <p class="mb-0"><strong>Ghi chú:</strong> ${cNote}</p>
-                </div>
-                <div class="alert alert-danger p-2 mb-0 fw-bold" style="font-size:11.5px;">⚠️ ĐÃ QUÁ GIỜ HẸN! Khách có thể đã trễ hẹn hoặc đã tới quán.</div>
-            `;
-            let circle = document.getElementById('alertIconCircle');
-            circle.className = "alert-icon-circle alert-danger";
-            document.getElementById('alertIcon').className = "bi bi-exclamation-triangle-fill";
-
-            document.getElementById('alert-action-buttons').innerHTML = `
-                <div class="d-flex gap-2">
-                    <button type="button" class="btn btn-outline-danger w-50 fw-bold rounded-3 py-2 saas-btn-nowrap" onclick="customAlertModal.hide(); openCancelModalForTable(${tableId}, '${tableName}', '${nextRes.id || ''}');">HỦY LỊCH</button>
-                    <button type="button" class="btn btn-success w-50 fw-bold rounded-3 py-2 shadow-sm saas-btn-nowrap" onclick="customAlertModal.hide(); checkInReservation(${tableId}, '${nextRes.id || ''}');">KHÁCH ĐÃ ĐẾN</button>
-                </div>
-            `;
-            customAlertModal.show();
-            return;
-        } else if (diffMins <= 60) {
-            document.getElementById('alertTitle').innerText = "Khách Đặt Bàn (Sát Giờ Hẹn)";
-            document.getElementById('alertMessage').innerHTML = `
-                <div class="text-start bg-light p-3 rounded-3 border mb-2" style="font-size:12.5px;">
-                    <p class="mb-1"><strong>Khách hàng:</strong> ${cName} (${cGuests} khách)</p>
-                    <p class="mb-1"><strong>Số điện thoại:</strong> ${cPhone}</p>
-                    <p class="mb-1"><strong>Giờ hẹn:</strong> ${rTime} (${nextRes.date})</p>
-                    <p class="mb-0"><strong>Ghi chú:</strong> ${cNote}</p>
-                </div>
-                <div class="alert alert-warning p-2 mb-0 fw-bold text-dark" style="font-size:11.5px;">⚠️ Còn ${Math.round(diffMins)} phút nữa tới giờ hẹn! Bàn đang giữ chỗ cho khách hẹn trước.</div>
-            `;
-            let circle = document.getElementById('alertIconCircle');
-            circle.className = "alert-icon-circle";
-            document.getElementById('alertIcon').className = "bi bi-bookmark-star-fill";
-
-            document.getElementById('alert-action-buttons').innerHTML = `
-                <div class="d-flex gap-2">
-                    <button type="button" class="btn btn-outline-secondary w-50 fw-bold rounded-3 py-2 saas-btn-nowrap" data-bs-dismiss="modal">ĐÓNG</button>
-                    <button type="button" class="btn btn-success w-50 fw-bold rounded-3 py-2 shadow-sm saas-btn-nowrap" onclick="customAlertModal.hide(); checkInReservation(${tableId}, '${nextRes.id || ''}');">KHÁCH ĐÃ ĐẾN</button>
-                </div>
-            `;
-            customAlertModal.show();
-            return;
-        } else {
-            document.getElementById('alertTitle').innerText = "Bàn Có Lịch Đặt Sắp Tới";
-            document.getElementById('alertMessage').innerHTML = `
-                <div class="text-start bg-light p-3 rounded-3 border mb-2" style="font-size:12.5px;">
-                    <p class="mb-1"><strong>Khách hẹn:</strong> ${cName} (${cGuests} khách)</p>
-                    <p class="mb-1"><strong>SĐT:</strong> ${cPhone} | <strong>Giờ hẹn:</strong> ${rTime}</p>
-                    <p class="mb-0"><strong>Ghi chú:</strong> ${cNote}</p>
-                </div>
-                <div class="alert alert-info p-2 mb-0" style="font-size:11.5px;"> Vẫn chưa tới giờ hẹn. Có thể mở bàn xoay tua cho khách vãng lai.</div>
-            `;
-            let circle = document.getElementById('alertIconCircle');
-            circle.className = "alert-icon-circle";
-            document.getElementById('alertIcon').className = "bi bi-clock-history";
-
-            document.getElementById('alert-action-buttons').innerHTML = `
-                <div class="d-flex gap-2">
-                    <button type="button" class="btn btn-outline-primary w-50 fw-bold rounded-3 py-2 saas-btn-nowrap" onclick="customAlertModal.hide(); confirmTurnaroundTable(${tableId}, '${tableName}', '${rTime}');">MỞ XOAY TUA</button>
-                    <button type="button" class="btn btn-success w-50 fw-bold rounded-3 py-2 shadow-sm saas-btn-nowrap" onclick="customAlertModal.hide(); checkInReservation(${tableId}, '${nextRes.id || ''}');">KHÁCH ĐÃ ĐẾN</button>
-                </div>
-            `;
-            customAlertModal.show();
-            return;
+        // Nội dung khách hàng được mã hóa; nút thao tác không chứa tên khách trong mã JavaScript.
+        const late=diffMins<0, soon=diffMins<=60;
+        document.getElementById('alertTitle').textContent=late?'Khách đã quá giờ hẹn':soon?'Bàn đang giữ chỗ':'Bàn có lịch đặt sắp tới';
+        const info=[['Bàn',tableName],['Khách hàng',cName],['Số khách',cGuests],['Điện thoại',cPhone],['Giờ hẹn',rTime+' · '+nextRes.date],['Ghi chú',cNote]];
+        document.getElementById('alertMessage').innerHTML='<div class="r4-reservation-card"><dl>'+info.map(([k,v])=>'<dt>'+k+'</dt><dd>'+escapeHtmlPOS(v)+'</dd>').join('')+'</dl></div>'+
+            '<div class="alert '+(late?'alert-danger':soon?'alert-warning':'alert-info')+' small mb-0">'+(late?'Khách đã quá giờ hẹn. Xác nhận nhận bàn hoặc xử lý hủy lịch.':soon?'Còn '+Math.max(0,Math.round(diffMins))+' phút tới giờ hẹn. Bàn đang giữ cho khách.':'Có thể phục vụ khách vãng lai nếu bàn được trả trước giờ hẹn.')+'</div>';
+        document.getElementById('alertIconCircle').className='alert-icon-circle '+(late||soon?'alert-warning':'');
+        document.getElementById('alertIcon').className='fa-regular fa-calendar-check';
+        const actions=document.getElementById('alert-action-buttons');
+        actions.innerHTML='<div class="d-flex gap-2"><button type="button" id="r4-res-secondary" class="btn btn-outline-secondary flex-fill">'+(late?'Hủy lịch':soon?'Đóng':'Phục vụ tạm')+'</button><button type="button" id="r4-res-arrive" class="btn btn-success flex-fill">Khách đã đến</button></div>';
+        function afterAlert(fn){
+            document.getElementById('customAlertModal').addEventListener('hidden.bs.modal',fn,{once:true});
+            customAlertModal.hide();
         }
+        document.getElementById('r4-res-secondary').onclick=()=>afterAlert(()=>{
+            if(late)openCancelModalForTable(tableId,tableName,String(nextRes.id||''));
+            else if(!soon)confirmTurnaroundTable(tableId,tableName,rTime);
+        });
+        document.getElementById('r4-res-arrive').onclick=()=>afterAlert(()=>checkInReservation(tableId,String(nextRes.id||'')));
+        customAlertModal.show();
+        return;
     }
 
     if (selectedBtn && selectedBtn.classList.contains('status-paid')) {
@@ -894,32 +855,28 @@ function confirmTurnaroundTable(tableId, tableName, rTime) {
     proceedSelectPaidTable(tableId, tableName);
 }
 
-function checkInReservation(tableId, resId) {
-    let list = Array.isArray(tableReservationData[tableId]) ? tableReservationData[tableId] : [];
-    let resIndex = list.findIndex(r => String(r.id) === String(resId));
-    if (resIndex === -1 && list.length > 0) resIndex = 0;
-
-    let checkedInData = resIndex >= 0 ? list[resIndex] : null;
-    let targetResId = checkedInData ? checkedInData.id : resId;
-
-    if (resIndex >= 0) {
-        list.splice(resIndex, 1);
-        tableReservationData[tableId] = list;
+async function checkInReservation(tableId, resId) {
+    const list = Array.isArray(tableReservationData[tableId]) ? tableReservationData[tableId] : [];
+    const checkedInData = list.find(r => String(r.id) === String(resId));
+    if (!checkedInData || checkedInData.cancelPending || !Number(resId)) {
+        showCustomAlert('Lịch không còn khả dụng hoặc đang chờ duyệt hủy.', 'Không thể nhận bàn', 'danger');
+        fetchReservationsFromDB();
+        return;
     }
-
+    try {
+        const response = await fetch(BASE_URL_JS + '/order/checkInReservation', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({reservation_id:Number(resId)})
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message || 'Không thể nhận bàn.');
+    } catch (error) {
+        showCustomAlert(error.message, 'Không thể nhận bàn', 'danger');
+        fetchReservationsFromDB();
+        return;
+    }
+    tableReservationData[tableId] = list.filter(r => String(r.id) !== String(resId));
     delete turnaroundTablesMap[tableId];
-
-    fetch(BASE_URL_JS + '/order/cancelReservation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-            table_id: parseInt(tableId), 
-            reservation_id: targetResId,
-            reason: 'Khách đã đến nhận bàn (Check-in)' 
-        })
-    })
-    .then(() => fetchReservationsFromDB())
-    .catch(() => {});
 
     let tableBadge = document.getElementById('table-btn-' + tableId);
     let tableName = tableBadge ? tableBadge.querySelector('.fw-bold').innerText : ('Bàn ' + tableId);
@@ -928,7 +885,7 @@ function checkInReservation(tableId, resId) {
         tableBadge.className = "table-badge status-occupied active";
         tableBadge.querySelector('.status-label').innerText = "Có khách";
     }
-    syncTableStatusToDB(parseInt(tableId), 'occupied', true);
+    fetchReservationsFromDB();
 
     if (reservationManagerModal) reservationManagerModal.hide();
 
@@ -948,7 +905,7 @@ function checkInReservation(tableId, resId) {
             noteLabel.classList.remove('d-none');
         }
     }
-    showCustomAlert(`Đã Check-in bàn ${tableName} cho khách hàng ${checkedInData ? checkedInData.name : ''}!`, "Check-in Thành Công", "success");
+    showCustomAlert(`Đã xác nhận nhận bàn ${tableName} cho khách hàng ${checkedInData ? checkedInData.name : ''}!`, "Nhận bàn thành công", "success");
 }
 
 function releaseCurrentTable() {
@@ -1132,12 +1089,10 @@ function checkStockAndExpiryWarning(product, additionalQty = 1, onProceedCallbac
 
 function handleProductClick(product) {
     if (isStaleShift) {
-        showCustomAlert('Không thể thêm món khi ca làm việc đang tồn đọng từ ngày trước.', 'BẮT BUỘC CHỐT CA', 'danger');
         openShiftModal();
         return;
     }
     if (!isShiftOpened) {
-        showCustomAlert("Vui lòng mở ca làm việc trước khi thực hiện gọi món!", "Yêu Cầu Mở Ca", "danger");
         openShiftModal();
         return;
     }
@@ -1673,10 +1628,10 @@ async function renderTierRewardsInModal(customerRank, availPts) {
 
     container.innerHTML = `<div class="text-center text-muted py-4 small">Đang tải danh sách quà đổi điểm...</div>`;
 
-    let rewardList = TIER_REWARD_ITEMS;
+    let rewardList = [];
     try {
         const res = await fetch(BASE_URL_JS + '/order/getRewards').then(r => r.json());
-        if (res.success && Array.isArray(res.rewards) && res.rewards.length > 0) {
+        if (res.success && Array.isArray(res.rewards)) {
             rewardList = res.rewards.map(r => ({
                 id: r.id,
                 name: r.reward_name,
@@ -1807,7 +1762,7 @@ async function saveVatSettingFromModal() {
             showCustomAlert(res.message || "Không thể cập nhật Thuế VAT!", "Lỗi Cập Nhật", "danger");
         }
     } catch (e) {
-        showCustomAlert("Lỗi kết nối máy chủ khi cập nhật VAT!", "Lỗi Hệ Thống", "danger");
+        showCustomAlert("Lỗi kết nối máy chủ khi cập nhật VAT!", "Chưa thể thực hiện", "danger");
     }
 }
 
@@ -2486,6 +2441,7 @@ function confirmReprintBill() {
 
 // ================= QUẢN LÝ ĐẶT BÀN NÂNG CẤP =================
 function openReservationManagerModal() {
+    document.querySelector('#reservationManagerModal .r4-res-notice')?.remove();
     let targetSelect = document.getElementById('reserve-target-table');
     targetSelect.innerHTML = '<option value="">-- Chọn bàn đặt --</option>';
 
@@ -2506,12 +2462,13 @@ function openReservationManagerModal() {
         });
 
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
+    const localDate = d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+    const todayStr = localDate(now);
     const maxDate = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-    const maxDateStr = maxDate.toISOString().split('T')[0];
+    const maxDateStr = localDate(maxDate);
 
     const dateInput = document.getElementById('reserve-date');
-    dateInput.value = todayStr;
+    dateInput.value = localDate(new Date(now.getTime() + 125*60*1000));
     dateInput.min = todayStr;
     dateInput.max = maxDateStr;
 
@@ -2540,7 +2497,7 @@ function checkReservationTableWarning(selectElem) {
     let listOnTable = Array.isArray(tableReservationData[tid]) ? tableReservationData[tid] : [];
     
     if (listOnTable.length > 0) {
-        let slotsStr = listOnTable.map(r => `${r.time} (${r.date} - ${r.name})`).join(', ');
+        let slotsStr = listOnTable.map(r => `${escapeHtmlPOS(r.time)} (${escapeHtmlPOS(r.date)} - ${escapeHtmlPOS(r.name)})`).join(', ');
         alertBox.innerHTML = `<i class="bi bi-info-circle-fill me-1"></i> Bàn này đã có lịch đặt khung giờ: <strong>${slotsStr}</strong>. Hệ thống cho phép đặt thêm nếu cách nhau tối thiểu 90 phút.`;
         alertBox.classList.remove('d-none');
     } else {
@@ -2571,21 +2528,21 @@ function renderReservationTableList() {
             let tableName = tableBadge ? tableBadge.querySelector('.fw-bold').innerText : ('Bàn ' + res.tid);
             tbody.innerHTML += `
                 <tr>
-                    <td class="ps-3 fw-bold text-dark">${tableName}</td>
-                    <td class="fw-semibold">${res.name}</td>
-                    <td>${res.phone}</td>
+                    <td class="ps-3 fw-bold text-dark">${escapeHtmlPOS(tableName)}</td>
+                    <td class="fw-semibold">${escapeHtmlPOS(res.name)}</td>
+                    <td>${escapeHtmlPOS(res.phone)}</td>
                     <td class="text-center"><span class="badge bg-light text-dark border fw-bold">${res.guests || 2} khách</span></td>
                     <td><span class="badge bg-amber-subtle text-amber fw-bold">${res.date} ${res.time}</span></td>
-                    <td class="text-muted" style="max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${res.note || ''}">${res.note || '-'}</td>
+                    <td class="text-muted" style="max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtmlPOS(res.note || '')}">${escapeHtmlPOS(res.note || '-')}</td>
                     <td class="text-center pe-3">
-                        <div class="d-inline-flex gap-1">
+                        ${res.cancelPending ? '<span class="badge bg-warning text-dark">Chờ duyệt hủy</span>' : `<div class="d-inline-flex gap-1">
                             <button class="btn btn-sm btn-success rounded-pill px-2 py-1 fw-bold saas-btn-nowrap" style="font-size: 11px;" onclick="checkInReservation(${res.tid}, '${res.id || ''}')">
                                 <i class="bi bi-check2-circle"></i> Khách đã đến
                             </button>
-                            <button class="btn btn-sm btn-outline-danger rounded-pill px-2 py-1 fw-bold saas-btn-nowrap" style="font-size: 11px;" onclick="openCancelModalForTable(${res.tid}, '${tableName}', '${res.id || ''}')">
-                                <i class="bi bi-x-circle"></i> Hủy
+                            <button class="btn btn-sm btn-outline-danger rounded-pill px-2 py-1 fw-bold saas-btn-nowrap" style="font-size: 11px;" onclick="openCancelModalForTable(${Number(res.tid)}, '', '${Number(res.id)}')">
+                                <i class="bi bi-x-circle"></i> ${window.POS_CONFIG?.userRole === "cashier" ? "Gửi yêu cầu hủy" : "Hủy"}
                             </button>
-                        </div>
+                        </div>`}
                     </td>
                 </tr>`;
         });
@@ -2652,6 +2609,9 @@ function confirmReserveTable() {
         return;
     }
 
+    const saveButton=document.querySelector('#tab-res-form button.btn-warning');
+    if(saveButton?.disabled)return;
+    if(saveButton)saveButton.disabled=true;
     fetch(BASE_URL_JS + '/order/createReservation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2692,16 +2652,22 @@ function confirmReserveTable() {
             showCustomAlert(res.message || "Không thể đặt bàn!", "Lỗi Đặt Bàn", "danger");
         }
     })
-    .catch(err => showCustomAlert("Lỗi kết nối máy chủ khi lưu đặt bàn!", "Lỗi Hệ Thống", "danger"));
+    .catch(()=>showCustomAlert("Chưa thể lưu lịch đặt bàn. Vui lòng thử lại.", "Không thể đặt bàn", "danger")).finally(()=>{if(saveButton)saveButton.disabled=false;});
 }
 
 function openCancelModalForTable(tid, tableName, resId = '') {
+    document.querySelector('#cancelReserveModal .r4-res-notice')?.remove();
+    document.getElementById('cancel-reserve-other-reason').value = '';
     document.getElementById('cancel-target-table-id').value = tid;
     document.getElementById('cancel-target-res-id').value = resId;
-    document.getElementById('cancel-table-title-id').innerText = tableName || ('Bàn ' + tid);
+    document.getElementById('cancel-table-title-id').innerText = tableName || document.getElementById('table-btn-'+tid)?.querySelector('.fw-bold')?.innerText || ('Bàn ' + tid);
     document.getElementById('cancel-reserve-reason-select').value = 'Khách báo hủy lịch';
     document.getElementById('cancel-other-reason-box').classList.add('d-none');
-    cancelReserveModal.show();
+    const manager=document.getElementById('reservationManagerModal');
+    if(manager?.classList.contains('show')){
+        manager.addEventListener('hidden.bs.modal',()=>cancelReserveModal.show(),{once:true});
+        reservationManagerModal.hide();
+    } else cancelReserveModal.show();
 }
 
 function toggleCancelOtherReason(selectElem) {
@@ -2716,11 +2682,15 @@ function confirmCancelReserve() {
     let selectReason = document.getElementById('cancel-reserve-reason-select').value;
     let reason = (selectReason === 'other') ? document.getElementById('cancel-reserve-other-reason').value.trim() : selectReason;
 
+    if (!Number(resId)) { showCustomAlert('Vui lòng chọn đúng lịch đặt bàn.', 'Thiếu thông tin', 'danger'); return; }
     if (!reason) {
         showCustomAlert("Vui lòng nhập lý do hủy đặt bàn!", "Thiếu Thông Tin", "danger");
         return;
     }
 
+    const confirmButton = document.querySelector('#cancelReserveModal .btn-danger');
+    if (confirmButton?.disabled) return;
+    if (confirmButton) confirmButton.disabled = true;
     fetch(BASE_URL_JS + '/order/cancelReservation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2729,29 +2699,25 @@ function confirmCancelReserve() {
     .then(res => res.json())
     .then(res => {
         if (res.success) {
-            if (Array.isArray(tableReservationData[tid])) {
-                if (resId) {
-                    tableReservationData[tid] = tableReservationData[tid].filter(r => String(r.id) !== String(resId));
-                } else {
-                    tableReservationData[tid].shift();
-                }
-            }
-
+            const modal=document.getElementById('cancelReserveModal');
+            modal.addEventListener('hidden.bs.modal',()=>{
+                fetchReservationsFromDB().then(()=>{
+                    renderReservationTableList();
+                    showCustomAlert(res.message || 'Đã xử lý lịch đặt bàn.', res.cancel_pending ? 'Đã gửi yêu cầu' : 'Thành công', 'success');
+                });
+            },{once:true});
             cancelReserveModal.hide();
-            renderReservationTableList();
-            fetchReservationsFromDB();
-            showCustomAlert(`Đã hủy lịch đặt bàn (Lý do: ${reason})!`, "Thành Công", "success");
         } else {
             showCustomAlert(res.message || "Không thể hủy đặt bàn!", "Lỗi Hủy Đặt Bàn", "danger");
         }
     })
-    .catch(err => showCustomAlert("Lỗi kết nối máy chủ!", "Lỗi Hệ Thống", "danger"));
+    .catch(err => showCustomAlert("Kết nối bị gián đoạn. Vui lòng thử lại.", "Chưa thể thực hiện", "danger"))
+    .finally(()=>{if(confirmButton)confirmButton.disabled=false;});
 }
 
 // ================= GỘP BÀN & CHUYỂN BÀN =================
 function openMergeTableModal() {
     if (!isShiftOpened) {
-        showCustomAlert("Vui lòng mở ca làm việc trước!", "Yêu Cầu Mở Ca", "danger");
         openShiftModal();
         return;
     }
@@ -2859,7 +2825,6 @@ function confirmMergeTable() {
 
 function openSplitTableModal() {
     if (!isShiftOpened) {
-        showCustomAlert("Vui lòng mở ca làm việc trước!", "Yêu Cầu Mở Ca", "danger");
         openShiftModal();
         return;
     }
@@ -3003,24 +2968,39 @@ function confirmSplitTable() {
 }
 
 // ================= QUẢN LÝ CA LÀM VIỆC =================
+function clearShiftFeedback() {
+    const modal = document.getElementById('shiftModal');
+    const notice = document.getElementById('shift-stale-notice');
+    if (notice) {
+        notice.textContent = '';
+        notice.className = 'alert alert-danger py-2 mb-3 d-none';
+    }
+    modal?.querySelectorAll('.r5-inline-notice').forEach(el => el.remove());
+}
+
 function openShiftModal() {
-    let closeBtn = document.getElementById('shift-modal-close-btn');
-    let modalEl = document.getElementById('shiftModal');
-    const alertEl = document.getElementById('customAlertModal');
-    let transferredAlert = false;
-    if (alertEl && alertEl.classList.contains('show')) {
-        transferredAlert = true;
+    const closeBtn = document.getElementById('shift-modal-close-btn');
+    const modalEl = document.getElementById('shiftModal');
+    if (!modalEl || !shiftModal) return;
+    const mode = !isShiftOpened ? 'open' : (isStaleShift ? 'stale' : 'close');
+    const visible = modalEl.classList.contains('show');
+    if (visible && modalEl.dataset.shiftMode === mode) return;
+
+    // Mỗi lần mở hoặc đổi chế độ phải loại thông báo thuộc lần thao tác trước.
+    clearShiftFeedback();
+    modalEl.dataset.shiftMode = mode;
+    const openButton = modalEl.querySelector('#shift-open-form button[onclick="confirmOpenShift()"]');
+    if (openButton) {
+        openButton.classList.remove('btn-dark');
+        openButton.classList.add('btn-primary', 'app-header-action');
+    }
+    if (mode === 'stale') {
         const notice = document.getElementById('shift-stale-notice');
         if (notice) {
-            notice.textContent = `${document.getElementById('alertTitle')?.innerText || 'Thông báo'}: ${document.getElementById('alertMessage')?.innerText || ''}`;
-            notice.className = 'alert alert-warning py-2 mb-3';
+            notice.textContent = 'Ca làm việc này được mở từ ngày trước. Hệ thống đã khóa bán hàng mới. Vui lòng kiểm kê và kết ca tồn đọng để tiếp tục.';
+            notice.className = 'alert alert-danger py-2 mb-3';
         }
-        if (customAlertModal) customAlertModal.hide();
-    } else if (!isStaleShift) {
-        const notice = document.getElementById('shift-stale-notice');
-        if (notice) { notice.classList.add('d-none'); notice.textContent = ''; }
     }
-    if (modalEl && modalEl.classList.contains('show')) return;
 
     if (!isShiftOpened) {
         if (closeBtn) closeBtn.classList.add('d-none');
@@ -3039,7 +3019,7 @@ function openShiftModal() {
         else shiftSelect.value = 'night';
 
         document.getElementById('shift-initial-cash').value = '0';
-        document.getElementById('shift-cashier-id').value = 'NV01';
+        document.getElementById('shift-cashier-id').value = typeof POS_STAFF_CODE !== 'undefined' ? POS_STAFF_CODE : '';
         document.getElementById('shift-cashier-pass').value = '';
     } else {
         if (closeBtn) closeBtn.classList.remove('d-none');
@@ -3053,9 +3033,16 @@ function openShiftModal() {
         document.getElementById('shift-open-form').classList.add('d-none');
         document.getElementById('shift-close-summary-tabs').classList.remove('d-none');
 
+        const closeAction=document.getElementById('r4-close-shift');
+        closeAction.disabled=true;
+        const reportShiftId = currentShiftInfo.shift_id;
         fetch(BASE_URL_JS + '/order/getShiftStatus')
             .then(res => res.json())
             .then(res => {
+                if (!isShiftOpened || currentShiftInfo.shift_id !== reportShiftId || modalEl.dataset.shiftMode === 'open') return;
+                if(!res.success||!res.stats||Number(res.shift?.id)!==Number(currentShiftInfo.shift_id)){
+                    throw new Error('Thông tin ca đã thay đổi. Vui lòng tải lại màn hình POS.');
+                }
                 if (res.success && res.stats) {
                     shiftStats.totalRevenue   = parseFloat(res.stats.total_revenue || 0);
                     shiftStats.offlineRevenue = parseFloat(res.stats.offline_revenue || 0);
@@ -3080,13 +3067,25 @@ function openShiftModal() {
                 document.getElementById('shift-cash-diff-reason').value = '';
                 document.getElementById('shift-cash-diff-reason-box').classList.add('d-none');
                 document.getElementById('shift-retained-cash-next').value = '0';
+                document.getElementById('shift-context').textContent=[res.branch?.branch_name,currentShiftInfo.cashierId,res.shift?.start_time].filter(Boolean).join(' · ');
+                const payment=[['Tiền mặt',shiftStats.totalCashSales,'#0d9488'],['Chuyển khoản / thẻ',shiftStats.totalBankSales,'#4f46e5'],['Ứng dụng giao hàng',shiftStats.totalAppSales,'#f59e0b']];
+                const total=payment.reduce((sum,x)=>sum+Math.max(0,x[1]),0);
+                document.getElementById('shift-payment-chart').innerHTML=payment.map(([label,amount,color])=>'<div class="mb-3"><div class="d-flex justify-content-between small"><strong>'+label+'</strong><span>'+amount.toLocaleString('vi-VN')+' đ · '+(total?(amount/total*100).toFixed(1):'0')+'%</span></div><div class="r4-shift-bar"><span style="width:'+(total?Math.max(0,Math.min(100,amount/total*100)):0)+'%;background:'+color+'"></span></div></div>').join('');
                 calculateShiftDifference();
+                closeAction.disabled=false;
+            }).catch(err=>{
+                if (isShiftOpened && currentShiftInfo.shift_id === reportShiftId && modalEl.dataset.shiftMode !== 'open') {
+                    showCustomAlert(err.message||'Chưa thể tải báo cáo ca. Vui lòng thử lại.','Chưa có báo cáo','danger');
+                }
             });
     }
-    shiftModal.show();
+    if (!visible) shiftModal.show();
 }
 
 function confirmOpenShift() {
+    if (isShiftOpened) return;
+    const openButton = document.querySelector('#shift-open-form button[onclick="confirmOpenShift()"]');
+    if (openButton?.disabled) return;
     let shiftSelect = document.getElementById('shift-type-select');
     let shiftType = shiftSelect.value;
     let shiftName = shiftSelect.options[shiftSelect.selectedIndex].text.split(' (')[0];
@@ -3099,6 +3098,8 @@ function confirmOpenShift() {
         return;
     }
 
+    clearShiftFeedback();
+    if (openButton) openButton.disabled = true;
     fetch(BASE_URL_JS + '/order/openShift', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3114,6 +3115,7 @@ function confirmOpenShift() {
     .then(res => {
         if (res.success) {
             isShiftOpened = true;
+            isStaleShift = false;
             currentShiftInfo = {
                 shift_id: res.shift_id,
                 cashierId: cashierId,
@@ -3139,13 +3141,15 @@ function confirmOpenShift() {
             if (closeBtn) closeBtn.classList.remove('d-none');
 
             hideShiftModalThen(() => {
+                clearShiftFeedback();
                 showCustomAlert(`Đã xác nhận mở [${shiftName}] với số dư đầu ca ${initialCash.toLocaleString()}đ!`, "Mở Ca Thành Công", "success");
             });
         } else {
             showCustomAlert(res.message || "Không thể mở ca làm việc!", "Lỗi Mở Ca", "danger");
         }
     })
-    .catch(err => showCustomAlert("Lỗi kết nối máy chủ khi mở ca!", "Lỗi Hệ Thống", "danger"));
+    .catch(err => showCustomAlert("Lỗi kết nối máy chủ khi mở ca!", "Chưa thể thực hiện", "danger"))
+    .finally(() => { if (openButton) openButton.disabled = false; });
 }
 
 function calculateShiftDifference() {
@@ -3184,33 +3188,19 @@ function calculateShiftDifference() {
         if (reasonBox) reasonBox.classList.remove('d-none');
     }
 
-    document.getElementById('shift-report-thermal-preview').innerHTML = `
-        <div class="text-center mb-2 border-bottom pb-1">
-            <h6 class="fw-bold m-0">PHIẾU BÁO CÁO KẾT CA (${currentBranchId})</h6>
-            <small style="font-size: 9px;">Ca làm việc: ${currentShiftInfo.shiftName} | Thời gian: ${new Date().toLocaleTimeString()}</small>
-        </div>
-        <div style="font-size: 11px;">
-            <div class="d-flex justify-content-between"><span>Thu ngân trực ca:</span><span class="fw-bold">${currentShiftInfo.cashierId}</span></div>
-            <div class="d-flex justify-content-between"><span>Tiền đầu ca:</span><span>${currentShiftInfo.initialCash.toLocaleString()}đ</span></div>
-            <div class="d-flex justify-content-between"><span>Doanh thu Tiền mặt:</span><span>${shiftStats.totalCashSales.toLocaleString()}đ</span></div>
-            <div class="d-flex justify-content-between"><span>Doanh thu Chuyển khoản:</span><span>${shiftStats.totalBankSales.toLocaleString()}đ</span></div>
-            <div class="d-flex justify-content-between"><span>Doanh thu App Online:</span><span>${shiftStats.totalAppSales.toLocaleString()}đ</span></div>
-            <div class="d-flex justify-content-between fw-bold border-top pt-1 mt-1"><span>TỔNG DOANH THU CA:</span><span>${shiftStats.totalRevenue.toLocaleString()}đ</span></div>
-            <div class="d-flex justify-content-between fw-bold text-primary"><span>Tiền mặt lý thuyết két:</span><span>${expectedCash.toLocaleString()}đ</span></div>
-            <div class="d-flex justify-content-between fw-bold"><span>Tiền mặt thực đếm:</span><span>${actualCash.toLocaleString()}đ</span></div>
-            <div class="d-flex justify-content-between fw-bold ${diff !== 0 ? 'text-danger' : 'text-success'}"><span>Chênh lệch két:</span><span>${diff.toLocaleString()}đ</span></div>
-            ${diff !== 0 && reasonText ? `<div class="text-danger fst-italic mt-1" style="font-size:10px;">Lý do lệch: ${reasonText}</div>` : ''}
-            <div class="border-top mt-1 pt-1">
-                <div class="d-flex justify-content-between"><span>Giữ lại két cho ca sau:</span><span class="fw-bold">${retainedCash.toLocaleString()}đ</span></div>
-                <div class="d-flex justify-content-between fw-bold text-success"><span>NỘP VỀ QUẢN LÝ:</span><span>${handoverCash.toLocaleString()}đ</span></div>
-            </div>
-            <div class="d-flex justify-content-between border-top mt-1 pt-1"><span>Số đơn hoàn tất:</span><span>${shiftStats.totalOrders} đơn</span></div>
-            <div class="d-flex justify-content-between"><span>Số lượng sản phẩm:</span><span>${shiftStats.totalCups} Ly | ${shiftStats.totalCakes} Bánh</span></div>
-        </div>
-    `;
+    const money=v=>Number(v).toLocaleString('vi-VN')+' đ';
+    const row=(label,value)=>'<div class="d-flex justify-content-between gap-2 py-1"><span>'+escapeHtmlPOS(label)+'</span><strong class="text-end">'+escapeHtmlPOS(value)+'</strong></div>';
+    const known=actualInput!==''&&Number.isFinite(actualCash)&&actualCash>=0;
+    document.getElementById('shift-handover-cash-display').textContent=known?money(handoverCash):'Chưa kiểm đếm';
+    document.getElementById('shift-report-thermal-preview').innerHTML='<div class="text-center border-bottom pb-2"><h5 class="fw-bold mb-1">SMART F&B · Phiếu bàn giao ca</h5><div class="small">'+escapeHtmlPOS(document.getElementById('pos-active-branch')?.innerText||'')+'</div><small>'+escapeHtmlPOS(currentShiftInfo.shiftName)+' · '+escapeHtmlPOS(new Date().toLocaleString('vi-VN'))+'</small></div>'+
+        '<div class="r4-receipt-section"><div><h6 class="fw-bold">Kết quả bán hàng</h6>'+row('Thu ngân',currentShiftInfo.cashierId)+row('Đơn hoàn tất',shiftStats.totalOrders)+row('Tiền mặt',money(shiftStats.totalCashSales))+row('Chuyển khoản / thẻ',money(shiftStats.totalBankSales))+row('Ứng dụng giao hàng',money(shiftStats.totalAppSales))+row('Tổng doanh thu',money(shiftStats.totalRevenue))+row('Đồ uống / bánh',shiftStats.totalCups+' / '+shiftStats.totalCakes)+'</div>'+
+        '<div><h6 class="fw-bold">Kiểm kê và bàn giao</h6>'+row('Vốn đầu ca',money(currentShiftInfo.initialCash))+row('Tiền mặt phải có',money(expectedCash))+row('Thực đếm',known?money(actualCash):'Chưa nhập')+row('Chênh lệch',known?money(diff):'—')+row('Vốn lẻ ca sau',money(retainedCash))+row('Bàn giao quản lý',known?money(handoverCash):'—')+'</div></div>'+
+        (diff!==0&&reasonText?'<p class="small">Lý do chênh lệch: '+escapeHtmlPOS(reasonText)+'</p>':'')+'<div class="border-top pt-2 text-center small">Thu ngân xác nhận · Quản lý nhận bàn giao</div>';
+
 }
 
 function confirmCloseShift() {
+    if (!isShiftOpened || !currentShiftInfo.shift_id || document.getElementById('shiftModal')?.dataset.shiftMode === 'open') return;
     let hasUnpaidTables = Object.keys(activeOrders).some(key => activeOrders[key] && activeOrders[key].length > 0);
     if (hasUnpaidTables) {
         showCustomAlert("Cảnh báo: Vẫn còn bàn hoặc thẻ đơn hàng đang phục vụ chưa thanh toán! Vui lòng hoàn tất tất cả đơn hàng trước khi kết ca.", "Không Thể Kết Ca", "danger");
@@ -3236,8 +3226,12 @@ function confirmCloseShift() {
     }
 
     let retainedCash = parseFloat(document.getElementById('shift-retained-cash-next').value) || 0;
-    let handoverCash = Math.max(0, actualCash - retainedCash);
-
+    if(!Number.isFinite(actualCash)||actualCash<0||retainedCash<0||retainedCash>actualCash){
+        showCustomAlert('Vốn lẻ giữ lại không được vượt tiền mặt thực đếm và các số tiền phải không âm.','Kiểm tra số tiền','warning');return;
+    }
+    const closeAction=document.getElementById('r4-close-shift');
+    if(closeAction.disabled)return;
+    closeAction.disabled=true;
     fetch(BASE_URL_JS + '/order/closeShift', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3260,6 +3254,10 @@ function confirmCloseShift() {
     .then(res => res.json())
     .then(res => {
         if (res.success) {
+            if(res.stats){
+                for(const [key,field] of Object.entries({totalRevenue:'total_revenue',totalCashSales:'total_cash_sales',totalBankSales:'total_bank_sales',totalAppSales:'total_app_sales',totalOrders:'total_orders',totalCups:'total_cups',totalCakes:'total_cakes'}))shiftStats[key]=Number(res.stats[field]||0);
+                calculateShiftDifference();
+            }
             sessionStorage.removeItem('pos_active_shift');
 
             isShiftOpened = false;
@@ -3272,16 +3270,18 @@ function confirmCloseShift() {
             document.getElementById('right-panel-cashier').innerText = "--";
 
             hideShiftModalThen(() => {
+                clearShiftFeedback();
+                showCustomAlert("Đã chốt số liệu bàn giao và kết ca thành công!", "Kết Ca Thành Công", "success");
+                // Thông báo hiện là toast, không phát sự kiện hidden của customAlertModal.
+                // Đợi handler hidden của Bootstrap hoàn tất trước khi hiển thị ca mới.
+                queueMicrotask(() => { if (!isShiftOpened) openShiftModal(); });
                 setTimeout(() => printPOSReceipt('shift-report-thermal-preview'), 250);
-                const alertEl = document.getElementById('customAlertModal');
-                alertEl?.addEventListener('hidden.bs.modal', () => openShiftModal(), { once: true });
-                showCustomAlert("Đã xuất báo cáo kết ca, chốt số liệu bàn giao và khóa ca làm việc thành công!", "Kết Ca Thành Công", "success");
             });
         } else {
-            showCustomAlert(res.message || "Lỗi kết ca!", "Lỗi Hệ Thống", "danger");
+            showCustomAlert(res.message || "Lỗi kết ca!", "Chưa thể thực hiện", "danger");
         }
     })
-    .catch(err => showCustomAlert("Lỗi kết nối máy chủ khi kết ca!", "Lỗi Hệ Thống", "danger"));
+    .catch(()=>showCustomAlert("Chưa thể kết ca. Vui lòng thử lại.", "Không thể kết ca", "danger")).finally(()=>{closeAction.disabled=false;});
 }
 
 // ================= TÌM KIẾM & LỌC SẢN PHẨM =================
@@ -3361,7 +3361,7 @@ function searchCustomerByPhone(silent = false) {
             }
         })
         .catch(err => {
-            if (!silent) showCustomAlert("Lỗi kết nối máy chủ khi tìm khách hàng!", "Lỗi Hệ Thống", "danger");
+            if (!silent) showCustomAlert("Lỗi kết nối máy chủ khi tìm khách hàng!", "Chưa thể thực hiện", "danger");
         });
 }
 
@@ -3462,7 +3462,7 @@ function confirmRegisterCustomer() {
             showCustomAlert(res.message || "Không thể đăng ký khách hàng!", "Lỗi Đăng Ký", "danger");
         }
     })
-    .catch(err => showCustomAlert("Lỗi kết nối máy chủ!", "Lỗi Hệ Thống", "danger"));
+    .catch(err => showCustomAlert("Kết nối bị gián đoạn. Vui lòng thử lại.", "Chưa thể thực hiện", "danger"));
 }
 
 async function restoreActiveTablesFromDB() {
@@ -3609,39 +3609,10 @@ function sendOrderToMySQLBackend(extraData = {}) {
     })
     .catch(err => {
         if (confirmBtn) confirmBtn.disabled = false;
-        showCustomAlert("Lỗi kết nối máy chủ khi thanh toán!", "Lỗi Hệ Thống", "danger");
+        showCustomAlert("Lỗi kết nối máy chủ khi thanh toán!", "Chưa thể thực hiện", "danger");
     });
 }
 
 function escapeHtmlPOS(value) {
     return String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
-let floorPlanConfigModal = null;
-let floorPlanConfigData = {areas: [], tables: []};
-function openFloorPlanConfig() {
-    const el = document.getElementById('floorPlanConfigModal');
-    if (!el) return;
-    floorPlanConfigModal = floorPlanConfigModal || new bootstrap.Modal(el);
-    floorPlanConfigModal.show();
-    loadFloorPlanConfig();
-}
-function loadFloorPlanConfig() {
-    fetch(`${BASE_URL_JS}/order/getFloorPlan`).then(r=>r.json()).then(res=>{
-        if (!res.success) throw new Error(res.message || 'Không thể tải sơ đồ');
-        floorPlanConfigData = {areas:res.areas||[], tables:res.tables||[]};
-        const areaSelect = document.getElementById('fp-table-area');
-        areaSelect.innerHTML = floorPlanConfigData.areas.filter(a=>Number(a.status)===1).map(a=>`<option value="${Number(a.id)}">${escapeHtmlPOS(a.area_name)}</option>`).join('');
-        document.getElementById('fp-area-list').innerHTML = floorPlanConfigData.areas.map(a=>`<div class="d-flex justify-content-between align-items-center border-bottom py-2"><button class="btn btn-link btn-sm p-0 text-start" onclick="editFloorArea(${Number(a.id)})">${escapeHtmlPOS(a.area_name)} ${Number(a.status)===1?'':'(Đã khóa)'}</button><button class="btn btn-sm btn-outline-danger" onclick="deleteFloorArea(${Number(a.id)})">Xóa/Khóa</button></div>`).join('') || '<small class="text-muted">Chưa có khu vực.</small>';
-        document.getElementById('fp-table-list').innerHTML = floorPlanConfigData.tables.map(t=>`<div class="d-flex justify-content-between align-items-center border-bottom py-2 gap-2"><div><button class="btn btn-link btn-sm p-0 text-start" onclick="editFloorTable(${Number(t.id)})">${escapeHtmlPOS(t.table_name)}</button><small class="d-block text-muted">${escapeHtmlPOS(t.table_type)} · ${Number(t.is_active)===1?'Đang hoạt động':'Đã khóa'}</small></div><button class="btn btn-sm btn-outline-danger" onclick="deleteFloorTable(${Number(t.id)})">Xóa/Khóa</button></div>`).join('') || '<small class="text-muted">Chưa có bàn.</small>';
-        document.getElementById('fp-feedback').textContent='';
-    }).catch(e=>{document.getElementById('fp-feedback').textContent=e.message;});
-}
-function editFloorArea(id) { const a=floorPlanConfigData.areas.find(x=>Number(x.id)===id); if(!a)return; document.getElementById('fp-area-id').value=a.id; document.getElementById('fp-area-name').value=a.area_name; }
-function resetFloorAreaForm(){document.getElementById('fp-area-id').value='';document.getElementById('fp-area-name').value='';}
-function editFloorTable(id){const t=floorPlanConfigData.tables.find(x=>Number(x.id)===id);if(!t)return;document.getElementById('fp-table-id').value=t.id;document.getElementById('fp-table-area').value=t.area_id;document.getElementById('fp-table-name').value=t.table_name;document.getElementById('fp-table-type').value=t.table_type;}
-function resetFloorTableForm(){document.getElementById('fp-table-id').value='';document.getElementById('fp-table-name').value='';document.getElementById('fp-table-type').value='dine_in';}
-async function floorPlanPost(action,payload){const r=await fetch(`${BASE_URL_JS}/order/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const res=await r.json();document.getElementById('fp-feedback').textContent=res.message||'';if(res.success){loadFloorPlanConfig();}return res;}
-function saveFloorArea(){floorPlanPost('saveArea',{id:Number(document.getElementById('fp-area-id').value||0),area_name:document.getElementById('fp-area-name').value.trim()});}
-function saveFloorTable(){floorPlanPost('saveTable',{id:Number(document.getElementById('fp-table-id').value||0),area_id:Number(document.getElementById('fp-table-area').value||0),table_name:document.getElementById('fp-table-name').value.trim(),table_type:document.getElementById('fp-table-type').value});}
-function deleteFloorTable(id){if(!confirm('Xác nhận xóa bàn? Nếu đã có đơn/đặt bàn, hệ thống sẽ khóa thay vì xóa.'))return;floorPlanPost('deleteTable',{id});}
-function deleteFloorArea(id){if(!confirm('Xác nhận xóa khu vực? Nếu đã có đơn/đặt bàn, hệ thống sẽ khóa khu vực và các bàn.'))return;floorPlanPost('deleteArea',{id});}

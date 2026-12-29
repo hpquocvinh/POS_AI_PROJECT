@@ -1,4 +1,6 @@
 <?php
+
+require_once __DIR__ . '/IngredientModel.php';
 // app/Models/OrderManageModel.php
 // Model xử lý truy vấn danh sách hóa đơn, thống kê KPI, chi tiết món và nghiệp vụ hủy/hoàn tiền
 
@@ -34,6 +36,9 @@ class OrderManageModel {
             $where[] = "DATE(o.created_at) = DATE_SUB(CURDATE(), INTERVAL 1 DAY)";
         } elseif ($datePreset === '7days') {
             $where[] = "DATE(o.created_at) >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)";
+        } elseif ($datePreset === '6months' || $datePreset === '1year') {
+            $interval=$datePreset==='6months'?'6 MONTH':'1 YEAR';
+            $where[] = "o.created_at >= DATE_SUB(CURDATE(), INTERVAL $interval) AND o.created_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY)";
         } elseif ($datePreset === 'month') {
             $where[] = "YEAR(o.created_at) = YEAR(CURDATE()) AND MONTH(o.created_at) = MONTH(CURDATE())";
         } else {
@@ -74,8 +79,10 @@ class OrderManageModel {
                 $where[] = "LOWER(o.payment_method) IN ('cash', 'tien_mat')";
             } elseif ($pm === 'banking') {
                 $where[] = "LOWER(o.payment_method) IN ('banking', 'bank', 'qr')";
-            } elseif ($pm === 'card_wallet') {
-                $where[] = "(LOWER(o.payment_method) IN ('card', 'app', 'wallet', 'momo', 'zalopay') OR o.order_type IN ('grab', 'shopee'))";
+            } elseif ($pm === 'card') {
+                $where[] = "LOWER(o.payment_method) = 'card'";
+            } elseif ($pm === 'app') {
+                $where[] = "(LOWER(o.payment_method) = 'app' OR o.order_type IN ('grab','shopee'))";
             }
         }
 
@@ -95,7 +102,7 @@ class OrderManageModel {
                     COUNT(o.id) AS total_all,
                     COALESCE(SUM(CASE WHEN o.order_status = 'completed' THEN 1 ELSE 0 END), 0) AS completed_orders,
                     COALESCE(SUM(CASE WHEN o.order_status = 'completed' THEN o.net_amount ELSE 0 END), 0) AS net_revenue,
-                    COALESCE(SUM(CASE WHEN o.order_status = 'cancelled' THEN 1 ELSE 0 END), 0) AS cancelled_orders
+                    COALESCE(SUM(CASE WHEN o.order_status IN ('cancelled','refunded') THEN 1 ELSE 0 END), 0) AS cancelled_orders
                    FROM orders o
                    LEFT JOIN customers c ON o.customer_id = c.id
                    WHERE {$whereSql}";
@@ -124,7 +131,7 @@ class OrderManageModel {
                     LEFT JOIN users u ON o.user_id = u.id
                     WHERE {$whereSql}
                     ORDER BY o.created_at DESC, o.id DESC
-                    LIMIT " . (int)$limit . " OFFSET " . (int)$offset;
+                    " . ($limit===null ? "" : "LIMIT ".(int)$limit." OFFSET ".(int)$offset);
 
         $stmtList = $this->db->prepare($sqlList);
         $stmtList->execute($params);
@@ -277,7 +284,7 @@ class OrderManageModel {
     }
 
     // Nghiệp vụ Hủy hóa đơn / Hoàn tiền: Cập nhật trạng thái, hoàn tồn kho và điều chỉnh lại điểm thành viên
-    public function cancelAndRefundOrder($orderId, $reason, $actorName = 'Quản trị viên', $branchId = 0) {
+    public function cancelAndRefundOrder($orderId, $reason, $actorName = 'Quản trị viên', $branchId = 0, $cancelRequestId = 0, $reviewerId = 0, $reviewReason = '') {
         try {
             $this->db->beginTransaction();
 
@@ -329,12 +336,13 @@ class OrderManageModel {
             $stmtUpd->execute([$reason, json_encode($existingLogs, JSON_UNESCAPED_UNICODE), $orderId]);
 
             // Bước 2: Hoàn trả tồn kho đúng chi nhánh và đúng lô FEFO đã bị trừ.
+            $orderBranchId = (int)$order['branch_id'];
             $stmtDetails = $this->db->prepare("SELECT od.*, p.manage_stock, p.is_combo FROM order_details od LEFT JOIN products p ON od.product_id = p.id WHERE od.order_id = ?");
             $stmtDetails->execute([$orderId]);
             $details = $stmtDetails->fetchAll(PDO::FETCH_ASSOC);
             foreach ($details as $d) {
                 if (strpos($d['item_note'] ?? '', '[QUÀ TẶNG') !== false) continue;
-                $this->restoreProductStockForBranch((int)$d['product_id'], (int)$d['quantity'], (int)$order['branch_id']);
+                $this->restoreProductStockForBranch((int)$d['product_id'], (int)$d['quantity'], $orderBranchId);
             }
             $this->restoreIngredientBatchesFromOrderLogs($order, (int)$order['branch_id'], $actorName);
 
@@ -371,29 +379,125 @@ class OrderManageModel {
                 }
             }
 
+            if ((int)$cancelRequestId > 0) {
+                $reviewUpdate = $this->db->prepare("UPDATE order_cancel_requests SET status='approved', reviewed_by=?, reviewed_by_name=?, review_reason=?, reviewed_at=NOW() WHERE id=? AND order_id=? AND status='pending'");
+                $reviewUpdate->execute([(int)$reviewerId, (string)$actorName, (string)$reviewReason, (int)$cancelRequestId, (int)$orderId]);
+                if ($reviewUpdate->rowCount() !== 1) {
+                    throw new RuntimeException('Yêu cầu hủy đã được xử lý hoặc không còn hợp lệ; giao dịch hoàn đơn đã được hủy.');
+                }
+            }
+
             $this->db->commit();
             return [
                 'success' => true,
                 'message' => "Đã hủy hóa đơn {$order['order_code']}, hoàn trả tồn kho và cập nhật điểm thành viên thành công."
             ];
-        } catch (Exception $e) {
-            $this->db->rollBack();
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
             return ['success' => false, 'message' => 'Không thể hoàn tất thao tác hủy đơn: ' . $e->getMessage()];
         }
     }
 
     // Lấy toàn bộ danh sách đơn theo bộ lọc để xuất file báo cáo Excel/CSV
     public function getOrdersForExport($filters = []) {
-        $res = $this->getOrdersWithStats($filters, 5000, 0);
+        $res = $this->getOrdersWithStats($filters, null, 0);
         return $res['orders'] ?? [];
     }
 
     // Chuẩn hóa tên phương thức thanh toán sang tiếng Việt thương mại
     private function getPaymentMethodName($method, $orderType) {
         $pm = strtolower($method ?? 'cash');
-        if (in_array($orderType, ['grab', 'shopee']) || $pm === 'app') return 'Ví / Sàn ứng dụng';
+        if (in_array($orderType, ['grab', 'shopee']) || $pm === 'app') return 'Ứng dụng giao hàng';
         if (in_array($pm, ['banking', 'bank', 'qr'])) return 'Chuyển khoản / QR Code';
-        if (in_array($pm, ['card', 'wallet', 'momo', 'zalopay'])) return 'Thẻ / Ví điện tử';
+        if (in_array($pm, ['card', 'wallet', 'momo', 'zalopay'])) return 'Thẻ (lịch sử)';
         return 'Tiền mặt';
+    }
+
+    /** Danh sách theo chi nhánh đã được Controller xác thực. */
+    public function getCancelledOrders(int $branchId): array {
+        $sql = "SELECT o.id, o.order_code, o.created_at, o.final_amount, o.cancel_reason,
+                       o.order_status, b.branch_name, u.fullname AS cashier_name
+                FROM orders o
+                LEFT JOIN branches b ON b.id = o.branch_id
+                LEFT JOIN users u ON u.id = o.user_id
+                WHERE o.order_status IN ('cancelled','refunded')";
+        $params = [];
+        if ($branchId > 0) { $sql .= " AND o.branch_id = ?"; $params[] = $branchId; }
+        $sql .= " ORDER BY o.created_at DESC LIMIT 300";
+        $st = $this->db->prepare($sql);
+        $st->execute($params);
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** Danh sách theo chi nhánh đã được Controller xác thực. */
+    public function getCancelRequests(int $branchId): array {
+        $sql = "SELECT cr.*, o.order_code, o.order_status, o.created_at AS order_created_at, u.fullname AS cashier_name
+                FROM order_cancel_requests cr INNER JOIN orders o ON o.id = cr.order_id
+                LEFT JOIN users u ON u.id = cr.requested_by WHERE 1=1";
+        $params = [];
+        if ($branchId > 0) { $sql .= " AND cr.branch_id = ?"; $params[] = $branchId; }
+        $sql .= " ORDER BY CASE WHEN cr.status='pending' THEN 0 ELSE 1 END, cr.requested_at DESC LIMIT 200";
+        $st = $this->db->prepare($sql); $st->execute($params);
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** Khi quản lý hủy trực tiếp, đóng các yêu cầu chờ của chính hóa đơn đó. */
+    public function closePendingAfterDirectCancel(int $orderId, int $reviewerId, string $actorName): void {
+        $stmt = $this->db->prepare("UPDATE order_cancel_requests SET status='approved', reviewed_by=?, reviewed_by_name=?, review_reason='Quản lý hủy trực tiếp', reviewed_at=NOW() WHERE order_id=? AND status='pending'");
+        $stmt->execute([$reviewerId, $actorName, $orderId]);
+    }
+
+    /**
+     * Khóa bản ghi đơn trong khi kiểm tra thời hạn và yêu cầu đang chờ.
+     * Điều này ngăn hai phiên thu ngân gửi trùng yêu cầu cho cùng một đơn.
+     */
+    public function createCancellationRequest(int $orderId, int $branchId, int $userId, string $name, string $reason): array {
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare("SELECT id, order_code, order_status, created_at FROM orders WHERE id = ? AND branch_id = ? LIMIT 1 FOR UPDATE");
+            $q->execute([$orderId, $branchId]);
+            $order = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$order) {
+                throw new RuntimeException('Không tìm thấy đơn trong chi nhánh được phân công.', 404);
+            }
+            if (!$order['created_at'] || strtotime($order['created_at']) < time() - 86400) {
+                throw new RuntimeException('Đơn hàng đã quá 24 giờ, không thể yêu cầu hủy.', 422);
+            }
+            if (!in_array($order['order_status'], ['completed','serving','pending','preparing'], true)) {
+                throw new RuntimeException('Trạng thái đơn không hỗ trợ yêu cầu hủy.', 422);
+            }
+            $pending = $this->db->prepare("SELECT id FROM order_cancel_requests WHERE order_id = ? AND status = 'pending' LIMIT 1");
+            $pending->execute([$orderId]);
+            if ($pending->fetchColumn()) {
+                throw new RuntimeException('Đơn này đã có yêu cầu hủy đang chờ duyệt.', 409);
+            }
+            $ins = $this->db->prepare("INSERT INTO order_cancel_requests (order_id, branch_id, requested_by, requested_by_name, reason) VALUES (?, ?, ?, ?, ?)");
+            $ins->execute([$orderId, $branchId, $userId, $name, $reason]);
+            $this->db->commit();
+            return $order;
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /** Không trả yêu cầu ngoài phạm vi chi nhánh hoặc yêu cầu đã được xử lý. */
+    public function findPendingCancellation(int $requestId, int $branchId) {
+        $sql = "SELECT * FROM order_cancel_requests WHERE id = ?";
+        $params = [$requestId];
+        if ($branchId > 0) { $sql .= " AND branch_id = ?"; $params[] = $branchId; }
+        $sql .= " AND status = 'pending' LIMIT 1";
+        $st = $this->db->prepare($sql);
+        $st->execute($params);
+        return $st->fetch(PDO::FETCH_ASSOC);
+    }
+
+    /** Chỉ thay đổi yêu cầu còn pending để tránh duyệt/từ chối đè nhau. */
+    public function rejectPendingCancellation(int $requestId, int $reviewerId, string $reviewer, string $reviewReason): bool {
+        $stmt = $this->db->prepare("UPDATE order_cancel_requests SET status='rejected', reviewed_by=?, reviewed_by_name=?, review_reason=?, reviewed_at=NOW() WHERE id=? AND status='pending'");
+        $stmt->execute([$reviewerId, $reviewer, $reviewReason, $requestId]);
+        return $stmt->rowCount() === 1;
     }
 }

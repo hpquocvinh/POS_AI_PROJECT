@@ -1,5 +1,5 @@
 <?php require_once APP_PATH . '/Views/layouts/header.php'; ?>
-<?php $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/public'); ?>
+<?php $assetBase = rtrim(BASE_URL, '/'); ?>
 <link rel="stylesheet" href="<?= $assetBase ?>/css/product-warehouse.css?v=<?= time() ?>">
 
 <?php 

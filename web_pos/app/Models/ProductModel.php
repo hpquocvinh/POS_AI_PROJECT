@@ -366,6 +366,69 @@ class ProductModel {
 
     // ==================== QUẢN LÝ COMBO THỦ CÔNG ====================
 
+    // Chuẩn hóa danh sách món; chỉ chấp nhận món lẻ đang kinh doanh.
+    public function validateComboItems(array $items): array {
+        $merged = [];
+        foreach ($items as $item) {
+            if (!is_array($item)) throw new RuntimeException('Danh sách món thành phần không hợp lệ.');
+            $id = (int)($item['product_id'] ?? 0);
+            $qty = (int)($item['quantity'] ?? 0);
+            if ($id <= 0 || $qty < 1 || $qty > 20 || isset($merged[$id])) {
+                throw new RuntimeException('Mỗi món thành phần chỉ được chọn một lần, số lượng từ 1 đến 20.');
+            }
+            $merged[$id] = $qty;
+        }
+        if (count($merged) < 2 || count($merged) > 30) throw new RuntimeException('Combo cần từ 2 đến 30 món khác nhau.');
+        ksort($merged);
+        $result = [];
+        foreach ($merged as $id => $qty) {
+            $st = $this->db->prepare("SELECT id, product_name, price, cost_price FROM products WHERE id=? AND status=1 AND is_combo=0");
+            $st->execute([$id]);
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+            if (!$row) throw new RuntimeException('Một món đã ngừng bán hoặc không còn trong thực đơn.');
+            $result[] = ['product_id'=>$id, 'quantity'=>$qty, 'product_name'=>$row['product_name'], 'price'=>(float)$row['price'], 'cost_price'=>(float)$row['cost_price']];
+        }
+        return $result;
+    }
+
+    // So sánh cả thành phần và số lượng, không chỉ tên combo.
+    public function findEquivalentCombo(array $items): ?int {
+        $wanted = [];
+        foreach ($items as $x) $wanted[(int)$x['product_id']] = (int)$x['quantity'];
+        ksort($wanted);
+        $rows = $this->db->query("SELECT c.combo_product_id, c.child_product_id, c.quantity FROM product_combo_items c JOIN products p ON p.id=c.combo_product_id WHERE p.is_combo=1")->fetchAll(PDO::FETCH_ASSOC);
+        $groups = [];
+        foreach ($rows as $r) $groups[(int)$r['combo_product_id']][(int)$r['child_product_id']] = (int)$r['quantity'];
+        foreach ($groups as $id=>$group) { ksort($group); if ($group === $wanted) return $id; }
+        return null;
+    }
+
+    // Lưu thông tin và thành phần trong cùng giao dịch, tránh combo rỗng nếu lưu thất bại.
+    public function insertComboProduct(array $data, array $items, int $branchId): int {
+        try {
+            $this->db->beginTransaction();
+            $ids = array_map(fn($x)=>(int)$x['product_id'], $items);
+            sort($ids);
+            $st = $this->db->prepare("SELECT id FROM products WHERE id IN (".implode(',',array_fill(0,count($ids),'?')).") ORDER BY id FOR UPDATE");
+            $st->execute($ids);
+            $st->fetchAll();
+            $items = $this->validateComboItems($items);
+            if ($this->findEquivalentCombo($items)) throw new RuntimeException('Combo có cùng thành phần và số lượng đã tồn tại.');
+            $cost = array_sum(array_map(fn($x)=>$x['quantity']*$x['cost_price'], $items));
+            if ($data[':price'] <= $cost) throw new RuntimeException('Giá bán combo phải cao hơn tổng giá vốn đã ghi nhận.');
+            $data[':cost_price'] = round($cost);
+            $id = $this->insertProduct($data, $branchId);
+            if (!$id) throw new RuntimeException('Chưa thể lưu combo.');
+            $st = $this->db->prepare("INSERT INTO product_combo_items (combo_product_id, child_product_id, quantity) VALUES (?,?,?)");
+            foreach ($items as $x) $st->execute([$id,$x['product_id'],$x['quantity']]);
+            $this->db->commit();
+            return $id;
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
     public function getComboItems($comboProductId) {
         $sql = "SELECT pci.id, pci.combo_product_id, pci.child_product_id, pci.quantity,
                        p.product_code, p.product_name, p.price, p.cost_price, p.image
@@ -553,5 +616,11 @@ class ProductModel {
         } catch (Exception $e) {
             return [];
         }
+    }
+
+    /** Chỉ cập nhật HSD tại chi nhánh, không ghi đè số lượng tồn hoặc trạng thái bán. */
+    public function updateDirectProductExpiry(int $branchId, int $productId, ?string $expiryDate): void {
+        $stmt = $this->db->prepare("INSERT INTO branch_product_status (branch_id, product_id, is_available, stock_quantity, expiry_date) VALUES (?, ?, 1, 0, ?) ON DUPLICATE KEY UPDATE expiry_date = VALUES(expiry_date)");
+        $stmt->execute([$branchId, $productId, $expiryDate]);
     }
 }

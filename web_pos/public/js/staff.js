@@ -5,23 +5,44 @@ let detailModalInstance = null;
 let branchModalInstance = null;
 
 document.addEventListener('DOMContentLoaded', () => {
+    if (new URLSearchParams(location.search).get('tab') === 'audit') {
+        const tab = document.querySelector('[data-bs-target="#tab-audit-logs"]');
+        if (tab) bootstrap.Tab.getOrCreateInstance(tab).show();
+    }
     const sEl = document.getElementById('staffFormModal');
     const dEl = document.getElementById('staffDetailModal');
     const bEl = document.getElementById('branchFormModal');
     if (sEl) staffModalInstance = new bootstrap.Modal(sEl);
     if (dEl) detailModalInstance = new bootstrap.Modal(dEl);
     if (bEl) branchModalInstance = new bootstrap.Modal(bEl);
+    document.getElementById('staff-pwd-toggle')?.addEventListener('click',function(){
+        const input=document.getElementById('staff-password');const visible=input.type==='password';input.type=visible?'text':'password';this.setAttribute('aria-label',visible?'Ẩn mật khẩu':'Hiện mật khẩu đang nhập');this.innerHTML='<i class="fa-solid '+(visible?'fa-eye-slash':'fa-eye')+'"></i>';
+    });
+    const roleSelect = document.getElementById('staff-role');
+    if (roleSelect) roleSelect.addEventListener('change', toggleShiftLeadOption);
 });
+
+function toggleShiftLeadOption() {
+    const role = document.getElementById('staff-role')?.value;
+    const wrap = document.getElementById('shiftLeadOptionWrap');
+    const checkbox = document.getElementById('staff-is-shift-lead');
+    if (wrap) wrap.classList.toggle('d-none', role !== 'cashier');
+    if (role !== 'cashier' && checkbox) checkbox.checked = false;
+}
 
 function openStaffModal(staff = null) {
     document.getElementById('staffForm').reset();
+    document.getElementById('staff-password').type='password';
+    document.getElementById('staff-pwd-toggle').innerHTML='<i class="fa-solid fa-eye"></i>';
     if (staff) {
         document.getElementById('staffModalTitle').textContent = 'Cập Nhật Hồ Sơ Nhân Viên';
         document.getElementById('staff-id').value = staff.id;
+        if(document.getElementById('staff-status'))document.getElementById('staff-status').value=staff.status;
         document.getElementById('staff-fullname').value = staff.fullname;
         document.getElementById('staff-phone').value = staff.phone || '';
         document.getElementById('staff-username').value = staff.username;
         document.getElementById('staff-role').value = staff.role;
+        document.getElementById('staff-is-shift-lead').checked = Number(staff.is_shift_lead || 0) === 1;
         document.getElementById('staff-branch').value = staff.branch_id;
         document.getElementById('pwd-hint').textContent = '(Bỏ trống nếu giữ mật khẩu cũ)';
         document.getElementById('staff-password').required = false;
@@ -29,10 +50,12 @@ function openStaffModal(staff = null) {
     } else {
         document.getElementById('staffModalTitle').textContent = 'Thêm Nhân Viên Mới';
         document.getElementById('staff-id').value = 0;
+        document.getElementById('staff-is-shift-lead').checked = false;
         document.getElementById('pwd-hint').textContent = '(Bắt buộc, tối thiểu 8 ký tự)';
         document.getElementById('staff-password').required = true;
         document.getElementById('staff-password').minLength = 8;
     }
+    toggleShiftLeadOption();
     staffModalInstance.show();
 }
 
@@ -47,7 +70,7 @@ async function submitStaffForm(e) {
     }
 
     try {
-        const res = await fetch(`${STAFF_BASE_URL}/staff/save`, { method: 'POST', body: formData });
+        const res = await fetch(`${String(document.querySelector('meta[name="smart-base-url"]')?.content || STAFF_BASE_URL).replace(/\/+$/, '')}/staff/save`, { method: 'POST', body: formData });
         const data = await res.json();
         if (data.success) {
             staffModalInstance.hide();
@@ -83,29 +106,40 @@ function toggleStaffStatus(id, fullname, currentStatus) {
     });
 }
 
+let staffDetailRequest = 0;
+function staffDetailText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+}
 async function viewStaffDetail(id) {
+    const requestId = ++staffDetailRequest;
+    const title = document.getElementById('detail-staff-title');
+    title.textContent = 'Hồ Sơ Nhân Viên';
     const body = document.getElementById('staff-detail-body');
     body.innerHTML = '<div class="text-center py-5 text-muted"><i class="fa-solid fa-spinner fa-spin me-2"></i> Đang tải hồ sơ & nhật ký...</div>';
     detailModalInstance.show();
 
     try {
-        const res = await fetch(`${STAFF_BASE_URL}/staff/detail/${id}`);
+        const base = String(document.querySelector('meta[name="smart-base-url"]')?.content || STAFF_BASE_URL).replace(/\/+$/, '');
+        const query = new URLSearchParams({id: String(id)});
+        const res = await fetch(`${base}/staff/detail?${query}`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
         const json = await res.json();
-        if (!json.success) {
-            body.innerHTML = `<div class="alert alert-danger">${json.message}</div>`;
+        if (requestId !== staffDetailRequest) return;
+        if (!res.ok || !json.success || !json.data) {
+            body.innerHTML = `<div class="alert alert-danger">${staffDetailText(json.message || 'Chưa thể tải hồ sơ nhân viên.')}</div>`;
             return;
         }
         const st = json.data;
-        document.getElementById('detail-staff-title').textContent = `Hồ Sơ: ${st.fullname} (${st.staff_code || 'NV'})`;
+        const stats = st.stats || {};
+        title.textContent = `Hồ Sơ: ${st.fullname || 'Nhân viên'} (${st.staff_code || 'NV'})`;
 
         const logsHtml = (st.recent_logs && st.recent_logs.length)
             ? st.recent_logs.map(l => `
-                <div class="audit-timeline-item ${l.severity}">
+                <div class="audit-timeline-item ${['normal','warning','danger'].includes(l.severity) ? l.severity : 'normal'}">
                     <div class="d-flex justify-content-between">
-                        <span class="fw-semibold small text-dark">${l.summary}</span>
-                        <span class="text-muted" style="font-size:11px;">${l.created_at}</span>
+                        <span class="fw-semibold small text-dark">${staffDetailText(l.summary)}</span>
+                        <span class="text-muted" style="font-size:11px;">${staffDetailText(l.created_at)}</span>
                     </div>
-                    <div class="text-muted" style="font-size:11.5px;">Phân hệ: <strong class="text-uppercase">${l.module}</strong> • Chứng từ: <strong>${l.target_code || '--'}</strong></div>
+                    <div class="text-muted" style="font-size:11.5px;">Phân hệ: <strong class="text-uppercase">${staffDetailText(l.module)}</strong> • Chứng từ: <strong>${staffDetailText(l.target_code || '--')}</strong></div>
                 </div>
             `).join('')
             : '<div class="text-muted small py-3">Chưa có thao tác nào được ghi nhận cho nhân viên này.</div>';
@@ -113,8 +147,8 @@ async function viewStaffDetail(id) {
         const shiftsHtml = (st.recent_shifts && st.recent_shifts.length)
             ? st.recent_shifts.map(sh => `
                 <tr>
-                    <td class="small fw-semibold">${sh.shift_name}</td>
-                    <td class="small text-muted">${sh.start_time}</td>
+                    <td class="small fw-semibold">${staffDetailText(sh.shift_name)}</td>
+                    <td class="small text-muted">${staffDetailText(sh.start_time)}</td>
                     <td class="small text-end fw-bold text-success">${Number(sh.total_revenue || 0).toLocaleString('vi-VN')}đ</td>
                     <td class="text-center"><span class="badge ${sh.status === 'open' ? 'bg-success' : 'bg-secondary'}">${sh.status === 'open' ? 'Đang mở' : 'Đã chốt'}</span></td>
                 </tr>
@@ -126,19 +160,19 @@ async function viewStaffDetail(id) {
                 <div class="col-md-4">
                     <div class="p-3 bg-light rounded-3 text-center">
                         <div class="small text-muted">Đơn Hoàn Thành</div>
-                        <div class="fs-5 fw-bold text-dark">${Number(st.stats.completed_orders || 0).toLocaleString('vi-VN')}</div>
+                        <div class="fs-5 fw-bold text-dark">${Number(stats.completed_orders || 0).toLocaleString('vi-VN')}</div>
                     </div>
                 </div>
                 <div class="col-md-4">
                     <div class="p-3 bg-light rounded-3 text-center">
                         <div class="small text-muted">Tổng Doanh Thu</div>
-                        <div class="fs-5 fw-bold text-success">${Number(st.stats.total_sales || 0).toLocaleString('vi-VN')}đ</div>
+                        <div class="fs-5 fw-bold text-success">${Number(stats.total_sales || 0).toLocaleString('vi-VN')}đ</div>
                     </div>
                 </div>
                 <div class="col-md-4">
                     <div class="p-3 bg-light rounded-3 text-center">
                         <div class="small text-muted">Đơn Hủy / Hoàn</div>
-                        <div class="fs-5 fw-bold text-danger">${Number(st.stats.cancelled_orders || 0)}</div>
+                        <div class="fs-5 fw-bold text-danger">${Number(stats.cancelled_orders || 0)}</div>
                     </div>
                 </div>
             </div>
@@ -153,7 +187,9 @@ async function viewStaffDetail(id) {
             </div>
         `;
     } catch (err) {
-        body.innerHTML = '<div class="alert alert-danger">Lỗi tải chi tiết nhân viên!</div>';
+        if (requestId === staffDetailRequest) {
+            body.innerHTML = '<div class="alert alert-danger">Chưa thể tải hồ sơ nhân viên. Vui lòng thử lại hoặc đăng nhập lại nếu phiên đã hết hạn.</div>';
+        }
     }
 }
 

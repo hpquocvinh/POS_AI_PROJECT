@@ -58,7 +58,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     loadCustomers();
     loadLoyaltySettings();
-    loadCrmReservations();
 });
 
 function showCrmToast(message, type = 'success') {
@@ -143,6 +142,7 @@ function renderCustomersTable(list) {
                 <td class="text-center">
                     <span class="badge bg-light text-dark border fw-semibold">${orders} đơn</span>
                     <small class="text-muted d-block mt-1" style="font-size: 11px;">${lastVisitText}</small>
+                    <small class="text-muted d-block" style="font-size: 11px;">Đặt bàn: ${Number(c.reservation_count || 0)} · Hủy: ${Number(c.cancelled_reservation_count || 0)}</small>
                 </td>
                 <td class="text-center">
                     <div class="small text-dark">
@@ -487,14 +487,14 @@ function loadRewardsCatalog() {
                                     <span class="fw-bold text-primary fs-6">${Number(rw.points_required).toLocaleString()} pt</span>
                                     <small class="text-muted ms-2">Còn ${rw.stock} mã </small>
                                 </div>
-                                <div class="d-flex gap-1">
+${document.getElementById('crm-rewards-grid')?.dataset.canEdit==='1'?`                                <div class="d-flex gap-1">
                                     <button type="button" class="btn btn-sm btn-light border rounded-3" onclick="openRewardModal(${rw.id})">
                                         <i class="fa-solid fa-pen text-secondary"></i>
                                     </button>
                                     <button type="button" class="btn btn-sm btn-outline-danger rounded-3" onclick="deleteRewardItem(${rw.id})">
                                         <i class="fa-solid fa-trash"></i>
                                     </button>
-                                </div>
+                                </div>`:''}
                             </div>
                         </div>
                     </div>
@@ -659,26 +659,4 @@ function escapeHtml(str) {
     return String(str || '').replace(/[&<>"']/g, m => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[m]));
-}
-
-function loadCrmReservations() {
-    const tbody = document.getElementById('crm-reservations-tbody');
-    if (!tbody) return;
-    fetch(`${CRM_API}/customer/getReservations`).then(r => r.json()).then(res => {
-        if (!res.success) throw new Error(res.message || 'Không thể tải lịch đặt bàn');
-        renderReservationHistory(tbody, res.reservations || []);
-    }).catch(() => { tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">Không thể tải lịch đặt bàn.</td></tr>'; });
-}
-
-function renderReservationHistory(tbody, rows) {
-    if (!rows.length) { tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Chưa có lịch đặt bàn.</td></tr>'; return; }
-    const labels = {pending:'Chờ xác nhận', confirmed:'Đã xác nhận', completed:'Hoàn tất', cancelled:'Đã hủy'};
-    const badges = {pending:'bg-warning text-dark', confirmed:'bg-primary', completed:'bg-success', cancelled:'bg-danger'};
-    tbody.innerHTML = rows.map(r => {
-        const dt = r.reservation_time ? new Date(String(r.reservation_time).replace(' ', 'T')) : null;
-        const when = dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleString('vi-VN') : '—';
-        const location = [r.branch_name, r.area_name, r.table_name].filter(Boolean).join(' · ');
-        const reason = r.status === 'cancelled' ? (r.cancel_reason || 'Không ghi rõ lý do') : (r.note || '—');
-        return `<tr><td class="text-nowrap">${escapeHtml(when)}</td><td>${escapeHtml(location)}</td><td><strong>${escapeHtml(r.customer_name || 'Khách')}</strong><small class="d-block text-muted">${escapeHtml(r.customer_phone || '')}</small></td><td class="text-center">${Number(r.guest_count || 0)}</td><td class="text-center"><span class="badge ${badges[r.status] || 'bg-secondary'}">${labels[r.status] || escapeHtml(r.status)}</span></td><td>${escapeHtml(reason)}${r.status === 'cancelled' && r.cancelled_by ? `<small class="d-block text-muted">Người hủy: ${escapeHtml(r.cancelled_by)}</small>` : ''}</td></tr>`;
-    }).join('');
 }

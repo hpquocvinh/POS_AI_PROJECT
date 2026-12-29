@@ -55,6 +55,24 @@ class ProductController extends Controller {
         }
     }
 
+    private function isShiftLead() {
+        return $this->getCurrentRole() === 'cashier' && (int)($_SESSION['user']['is_shift_lead'] ?? 0) === 1;
+    }
+
+    private function requireStockOperator($isAjax = true) {
+        if (!in_array($this->getCurrentRole(), ['admin', 'manager'], true) && !$this->isShiftLead()) {
+            if ($isAjax) {
+                header('Content-Type: application/json; charset=utf-8');
+                http_response_code(403);
+                echo json_encode(['success' => false, 'message' => 'Chỉ Admin, Manager hoặc nhân viên được phân công Trưởng ca mới có quyền thao tác kho.'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $_SESSION['error'] = 'Bạn không có quyền thao tác kho!';
+            header('Location: ' . BASE_URL . '/product?tab=ingredients');
+            exit;
+        }
+    }
+
     private function requireAdminOnly($isAjax = false) {
         if ($this->getCurrentRole() !== 'admin') {
             if ($isAjax) {
@@ -103,6 +121,8 @@ class ProductController extends Controller {
             'recipeCounts'         => $recipeCounts,
             'activeTab'            => $activeTab,
             'isAdmin'              => ($role === 'admin'),
+            'isReadOnly'           => ($role === 'cashier' && !$this->isShiftLead()),
+            'isShiftLead'          => $this->isShiftLead(),
             'activeBranchId'       => $branchId
         ]);
     }
@@ -184,6 +204,7 @@ class ProductController extends Controller {
      * Nhập hàng vào kho chi nhánh -> Tạo Lô FEFO mới & ghi Audit Log
      */
     public function importIngredient() {
+        $this->requireStockOperator(false);
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $targetBranch = $this->getActiveBranchId();
             if ($targetBranch <= 0) {
@@ -248,7 +269,7 @@ class ProductController extends Controller {
         }
     }
 
-    /** Xuất báo cáo lô FEFO theo chi nhánh đang chọn (CSV UTF-8, mở bằng Excel). */
+    /** Xuất báo cáo lô FEFO theo chi nhánh đang chọn (Excel hoặc bản in PDF). */
     public function exportFefoReport() {
         $this->requireManagerOrAdmin(true);
         $branchId = $this->getActiveBranchId();
@@ -257,16 +278,13 @@ class ProductController extends Controller {
             exit('Không có quyền xuất báo cáo toàn chuỗi.');
         }
         $rows = $this->ingredientModel->getFefoReport($branchId);
-        $filename = 'Bao_Cao_FEFO_' . ($branchId > 0 ? 'CN' . $branchId . '_' : 'Toan_Chuoi_') . date('Ymd_His') . '.csv';
-        header('Content-Type: text/csv; charset=utf-8');
-        header('Content-Disposition: attachment; filename="' . $filename . '"');
-        $out = fopen('php://output', 'w');
-        fprintf($out, chr(0xEF) . chr(0xBB) . chr(0xBF));
-        fputcsv($out, ['Mã CN', 'Chi nhánh', 'Mã nguyên liệu', 'Nguyên liệu', 'ĐVT', 'Mã lô', 'SL nhập', 'SL còn', 'Giá nhập/ĐVT', 'Hạn sử dụng', 'Ngày nhập', 'Ngày nhận', 'Trạng thái', 'Ghi chú']);
+        require_once APP_PATH.'/Helpers/ReportExport.php';
+        $headers=['Mã CN', 'Chi nhánh', 'Mã nguyên liệu', 'Nguyên liệu', 'ĐVT', 'Mã lô', 'SL nhập', 'SL còn', 'Giá nhập/ĐVT', 'Hạn sử dụng', 'Ngày nhập', 'Ngày nhận', 'Trạng thái', 'Ghi chú'];
+        $records=[];
         foreach ($rows as $r) {
-            fputcsv($out, [$r['branch_code'], $r['branch_name'], $r['ingredient_code'], $r['ingredient_name'], $r['unit'], $r['batch_code'], $r['initial_qty'], $r['remaining_qty'], $r['unit_cost'], $r['expiry_date'], $r['imported_at'], $r['received_at'], ((int)$r['status'] === 1 ? 'Đang hoạt động' : 'Đã khóa/xuất hết'), $r['note']]);
+            $records[]=[$r['branch_code'], $r['branch_name'], $r['ingredient_code'], $r['ingredient_name'], $r['unit'], $r['batch_code'], $r['initial_qty'], $r['remaining_qty'], $r['unit_cost'], $r['expiry_date'], $r['imported_at'], $r['received_at'], ((int)$r['status'] === 1 ? 'Đang hoạt động' : 'Đã khóa/xuất hết'), $r['note']];
         }
-        fclose($out);
+                ReportExport::send('Bao_Cao_FEFO','Báo cáo lô FEFO · '.($branchId>0?'Chi nhánh #'.$branchId:'Toàn chuỗi'),$headers,$records,[6,7,8],($_GET['format']??'')==='pdf');
         exit;
     }
 
@@ -351,9 +369,7 @@ class ProductController extends Controller {
         }
 
         try {
-            $db = Database::getInstance();
-            $stmt = $db->prepare("INSERT INTO branch_product_status (branch_id, product_id, is_available, stock_quantity, expiry_date) VALUES (?, ?, 1, 0, ?) ON DUPLICATE KEY UPDATE expiry_date = VALUES(expiry_date)");
-            $stmt->execute([$branchId, $productId, $expiryDate]);
+            $this->productModel->updateDirectProductExpiry($branchId, $productId, $expiryDate);
             $label = $expiryDate ? date('d/m/Y', strtotime($expiryDate)) : 'theo HSD mặc định của sản phẩm';
             AuditLogger::log('PRODUCT', 'UPDATE_DIRECT_PRODUCT_EXPIRY', "Cập nhật HSD {$product->product_name} tại chi nhánh: {$label}", $product->product_code, 'normal', ['expiry_date' => $expiryDate], $branchId);
             $this->jsonResponse(['success' => true, 'message' => 'Đã cập nhật HSD sản phẩm tại chi nhánh.']);
@@ -394,6 +410,7 @@ class ProductController extends Controller {
      * Kiểm kê tồn kho thực tế tại chi nhánh
      */
     public function auditIngredient() {
+        $this->requireStockOperator(false);
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $targetBranch = $this->getActiveBranchId();
             if ($targetBranch <= 0) {
@@ -500,7 +517,7 @@ class ProductController extends Controller {
     public function deleteIngredient() {
         $this->requireAdminOnly(false);
 
-        $id = (int)($_GET['id'] ?? 0);
+        $id = (int)($_POST['id'] ?? 0);
         $ing = $id > 0 ? $this->ingredientModel->getById($id, $this->getActiveBranchId()) : null;
         $deleteResult = $id > 0 ? $this->ingredientModel->deleteIngredient($id) : 'ERROR';
         if ($deleteResult === 'DELETED') {
@@ -581,7 +598,7 @@ class ProductController extends Controller {
      * API chỉnh nhanh tồn kho sản phẩm bán sẵn (manage_stock = 1) riêng cho chi nhánh đang chọn
      */
     public function updateBranchProductStock() {
-        $this->requireManagerOrAdmin(true);
+        $this->requireStockOperator(true);
         header('Content-Type: application/json');
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             echo json_encode(['success' => false, 'message' => 'Invalid method']);
@@ -626,6 +643,13 @@ class ProductController extends Controller {
         exit;
     }
 
+    // Không chấp nhận phần mở rộng do trình duyệt khai báo; chỉ cho ảnh được nhận diện theo nội dung.
+    private function uploadedImageExtension(array $file): ?string {
+        if (!is_uploaded_file($file['tmp_name'] ?? '') || (int)($file['size'] ?? 0)>8*1024*1024) return null;
+        $mime=(new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
+        return ['image/jpeg'=>'jpg','image/png'=>'png','image/webp'=>'webp','image/gif'=>'gif','image/avif'=>'avif'][$mime] ?? null;
+    }
+
     public function create() {
         $this->requireAdminOnly(false);
 
@@ -634,10 +658,32 @@ class ProductController extends Controller {
         $ingredients = $this->ingredientModel->getAllIngredients(1);
         $allProducts = $this->productModel->getAllProducts(1);
 
+        // Gợi ý AI chỉ mở form nháp, người có quyền phải xác nhận lưu.
+        $draft = null;
+        if (isset($_GET['ai_pair'])) {
+            try {
+                $ids = explode(',', (string)$_GET['ai_pair']);
+                if (count($ids)!==2) throw new RuntimeException('Vui lòng chọn đúng hai món từ gợi ý.');
+                $items = $this->productModel->validateComboItems(array_map(fn($id)=>['product_id'=>(int)$id,'quantity'=>1],$ids));
+                $existing = $this->productModel->findEquivalentCombo($items);
+                if ($existing) {
+                    $_SESSION['success'] = 'Combo tương đương đã có trong thực đơn. Có thể xem hoặc chỉnh sửa tại đây.';
+                    header('Location: '.BASE_URL.'/product/edit?id='.$existing); exit;
+                }
+                $retail = array_sum(array_column($items,'price'));
+                $cost = array_sum(array_column($items,'cost_price'));
+                $price = round($retail*.88/1000)*1000;
+                $category = 0;
+                foreach ($categories as $cat) if (stripos($cat->category_name,'combo')!==false) { $category=(int)$cat->id; break; }
+                $draft = ['items'=>$items,'name'=>mb_substr('Combo '.implode(' + ',array_column($items,'product_name')),0,150),
+                          'code'=>'CB-'.strtoupper(bin2hex(random_bytes(3))),
+                          'category'=>$category,'cost'=>$cost,'price'=>$price>$cost && $price>0 ? $price : '',
+                          'cost_known'=>min(array_column($items,'cost_price'))>0];
+            } catch (RuntimeException $e) { $_SESSION['error']=$e instanceof PDOException ? 'Chưa thể kiểm tra thực đơn. Vui lòng thử lại.' : $e->getMessage(); }
+        }
+        if (empty($_SESSION['create_product_token'])) $_SESSION['create_product_token']=bin2hex(random_bytes(32));
         $this->view('products/create', [
-            'categories'  => $categories,
-            'ingredients' => $ingredients,
-            'allProducts' => $allProducts
+            'categories'=>$categories, 'ingredients'=>$ingredients, 'allProducts'=>$allProducts, 'aiDraft'=>$draft
         ]);
     }
 
@@ -645,6 +691,10 @@ class ProductController extends Controller {
         $this->requireAdminOnly(false);
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            if (empty($_SESSION['create_product_token']) || !hash_equals($_SESSION['create_product_token'], (string)($_POST['create_product_token'] ?? ''))) {
+                $_SESSION['error']='Phiên tạo món đã hết hạn. Vui lòng mở lại biểu mẫu.';
+                header('Location: '.BASE_URL.'/product/create'); exit;
+            }
             $product_code   = trim($_POST['product_code'] ?? '');
             $product_name   = trim($_POST['product_name'] ?? '');
             $category_id    = $_POST['category_id'] ?? null;
@@ -678,7 +728,7 @@ class ProductController extends Controller {
             }
 
             if ($cost_price < 0 || $cost_price > $maxLimit || $cost_price >= $price) {
-                $_SESSION['error'] = "Giá bán phải lớn hơn Giá Cost và nằm trong khoảng hợp lệ!";
+                $_SESSION['error'] = "Giá bán phải lớn hơn giá vốn và nằm trong khoảng hợp lệ!";
                 header("Location: " . BASE_URL . "/product/create");
                 exit;
             }
@@ -696,11 +746,16 @@ class ProductController extends Controller {
             }
 
             if ($is_combo === 1) {
-                $comboItems = json_decode($combo_json, true);
-                if (!is_array($comboItems) || count($comboItems) < 2) {
-                    $_SESSION['error'] = "Sản phẩm Combo phải bao gồm ít nhất 2 món thành phần!";
-                    header("Location: " . BASE_URL . "/product/create");
-                    exit;
+                try {
+                    $decoded = json_decode($combo_json, true);
+                    $comboItems = $this->productModel->validateComboItems(is_array($decoded) ? $decoded : []);
+                    $existing = $this->productModel->findEquivalentCombo($comboItems);
+                    if ($existing) {
+                        $_SESSION['error']='Combo có cùng thành phần và số lượng đã tồn tại.';
+                        header('Location: '.BASE_URL.'/product/edit?id='.$existing); exit;
+                    }
+                } catch (RuntimeException $e) {
+                    $_SESSION['error']=$e instanceof PDOException ? 'Chưa thể kiểm tra thực đơn. Vui lòng thử lại.' : $e->getMessage(); header('Location: '.BASE_URL.'/product/create'); exit;
                 }
             }
 
@@ -710,9 +765,15 @@ class ProductController extends Controller {
                 if (!file_exists($uploadDir)) {
                     mkdir($uploadDir, 0777, true);
                 }
-                $fileExtension = pathinfo($_FILES['image']['name'], PATHINFO_EXTENSION);
+                $fileExtension = $this->uploadedImageExtension($_FILES['image']);
+                if (!$fileExtension) {
+                    $_SESSION['error']='Chỉ nhận ảnh JPG, PNG, WebP, GIF hoặc AVIF tối đa 8 MB.';
+                    header('Location: '.BASE_URL.'/product/create'); exit;
+                }
                 $imageName = time() . '_' . uniqid() . '.' . $fileExtension;
-                move_uploaded_file($_FILES['image']['tmp_name'], $uploadDir . $imageName);
+                if (!move_uploaded_file($_FILES['image']['tmp_name'], $uploadDir . $imageName)) {
+                    $_SESSION['error']='Chưa thể lưu ảnh. Vui lòng thử lại.'; header('Location: '.BASE_URL.'/product/create'); exit;
+                }
             }
 
             $data = [
@@ -732,12 +793,16 @@ class ProductController extends Controller {
             ];
 
             $activeBranch = $this->getActiveBranchId();
-            $newProductId = $this->productModel->insertProduct($data, $activeBranch > 0 ? $activeBranch : 1);
+            try {
+                $newProductId = $is_combo ? $this->productModel->insertComboProduct($data,$comboItems,max(1,$activeBranch))
+                                          : $this->productModel->insertProduct($data,max(1,$activeBranch));
+            } catch (Throwable $e) {
+                error_log('[Tạo món] '.$e->getMessage());
+                $_SESSION['error'] = 'Chưa thể lưu món hoặc combo. Kiểm tra thành phần, tên và giá bán trước khi thử lại.';
+                header('Location: '.BASE_URL.'/product/create'); exit;
+            }
             if ($newProductId) {
-                if ($is_combo === 1) {
-                    $comboItems = json_decode($combo_json, true);
-                    $this->productModel->saveComboItems($newProductId, $comboItems, true);
-                } elseif ($manage_stock === 0) {
+                if (!$is_combo && $manage_stock === 0) {
                     $recipeItems = json_decode($recipe_json, true);
                     if (is_array($recipeItems) && !empty($recipeItems)) {
                         $this->productModel->saveProductRecipes($newProductId, $recipeItems, true);
@@ -821,7 +886,7 @@ class ProductController extends Controller {
             }
 
             if ($price <= 0 || $cost_price < 0 || $cost_price >= $price) {
-                $_SESSION['error'] = "Giá bán phải lớn hơn Giá Cost và hợp lệ!";
+                $_SESSION['error'] = "Giá bán phải lớn hơn giá vốn và hợp lệ!";
                 header("Location: " . BASE_URL . "/product/edit?id=" . $id);
                 exit;
             }
@@ -840,13 +905,17 @@ class ProductController extends Controller {
 
             if (isset($_FILES['image']) && $_FILES['image']['error'] === UPLOAD_ERR_OK) {
                 $uploadDir = __DIR__ . '/../../public/uploads/';
-                $fileExtension = pathinfo($_FILES['image']['name'], PATHINFO_EXTENSION);
-                $imageName = time() . '_' . uniqid() . '.' . $fileExtension;
-                if (move_uploaded_file($_FILES['image']['tmp_name'], $uploadDir . $imageName)) {
-                    if ($currentImage !== 'default.jpg' && file_exists($uploadDir . $currentImage)) {
-                        unlink($uploadDir . $currentImage);
-                    }
+                $fileExtension = $this->uploadedImageExtension($_FILES['image']);
+                if (!$fileExtension) {
+                    $_SESSION['error']='Chỉ nhận ảnh JPG, PNG, WebP, GIF hoặc AVIF tối đa 8 MB.';
+                    header('Location: '.BASE_URL.'/product/edit?id='.$id); exit;
                 }
+                $imageName = time() . '_' . uniqid() . '.' . $fileExtension;
+                if (!move_uploaded_file($_FILES['image']['tmp_name'], $uploadDir . $imageName)) {
+                    $_SESSION['error']='Chưa thể lưu ảnh. Vui lòng thử lại.';
+                    header('Location: '.BASE_URL.'/product/edit?id='.$id); exit;
+                }
+                // Giữ ảnh cũ để các chứng từ hoặc dữ liệu hiện tại vẫn tham chiếu đúng.
             }
 
             $data = [
@@ -947,15 +1016,10 @@ class ProductController extends Controller {
     public function delete() {
         $this->requireAdminOnly(false);
 
-        $id = (int)($_GET['id'] ?? 0);
+        $id = (int)($_POST['id'] ?? 0);
         if ($id) {
             $product = $this->productModel->getProductById($id);
-            $uploadDir = __DIR__ . '/../../public/uploads/';
-            if ($product && !empty($product->image) && $product->image != 'default.jpg') {
-                $imagePath = $uploadDir . $product->image;
-                if (file_exists($imagePath)) unlink($imagePath);
-            }
-
+            // Giữ tệp ảnh để chứng từ và các món dùng chung ảnh không bị mất.
             if ($this->productModel->deleteProduct($id)) {
                 AuditLogger::log('PRODUCT', 'DELETE_PRODUCT', "Xóa món khỏi thực đơn: " . ($product->product_name ?? "ID #{$id}"), $product->product_code ?? null, 'warning');
                 $_SESSION['success'] = "Xóa sản phẩm thành công!";
@@ -1007,7 +1071,7 @@ class ProductController extends Controller {
             echo json_encode([
                 'success'         => true,
                 'calculated_cost' => $result['calculated_cost'],
-                'message'         => "Đã lưu công thức & tự động cập nhật Giá Cost: {$costFormatted} đ!"
+                'message'         => "Đã lưu công thức & tự động cập nhật giá vốn: {$costFormatted} đ!"
             ]);
         } else {
             echo json_encode(['success' => false, 'message' => 'Lỗi khi lưu công thức!']);

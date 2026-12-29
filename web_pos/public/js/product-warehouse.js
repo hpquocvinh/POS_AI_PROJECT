@@ -191,6 +191,7 @@ document.addEventListener("DOMContentLoaded", function () {
             fd.append('product_id', pid);
             fd.append('is_available', nextVal);
 
+            this.disabled = true;
             try {
                 const res = await fetch(`${BASE_URL}/product/toggleBranchStatus`, { method: 'POST', body: fd }).then(r => r.json());
                 if (res.success) {
@@ -199,7 +200,9 @@ document.addEventListener("DOMContentLoaded", function () {
                     showToastAlert('danger', res.message || 'Không thể cập nhật trạng thái món!');
                 }
             } catch (e) {
-                console.error(e);
+                showToastAlert('danger', 'Chưa thể cập nhật trạng thái phục vụ. Vui lòng thử lại.');
+            } finally {
+                this.disabled = false;
             }
         });
     });
@@ -759,7 +762,7 @@ document.addEventListener("DOMContentLoaded", function () {
             button.addEventListener('click', function () {
                 deleteModalTitle.textContent = 'Xác Nhận Xóa Sản Phẩm';
                 deleteProductName.textContent = `"${this.dataset.name}"`;
-                btnConfirmDelete.href = `${BASE_URL}/product/delete?id=${this.dataset.id}`;
+                btnConfirmDelete.onclick = e => {e.preventDefault();window.smartPostForm(BASE_URL+'/product/delete',{id:this.dataset.id});};
                 deleteModal.show();
             });
         });
@@ -768,7 +771,7 @@ document.addEventListener("DOMContentLoaded", function () {
             button.addEventListener('click', function () {
                 deleteModalTitle.textContent = 'Xác Nhận Xóa Nguyên Liệu';
                 deleteProductName.textContent = `"${this.dataset.name}"`;
-                btnConfirmDelete.href = `${BASE_URL}/product/deleteIngredient?id=${this.dataset.id}`;
+                btnConfirmDelete.onclick = e => {e.preventDefault();window.smartPostForm(BASE_URL+'/product/deleteIngredient',{id:this.dataset.id});};
                 deleteModal.show();
             });
         });
@@ -1348,7 +1351,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 costSum += lineCost;
                 return `
                     <tr>
-                        <td class="ps-3 fw-semibold">${item.product_name}</td>
+                        <td class="ps-3 fw-semibold">${escapeHtml(item.product_name)}</td>
                         <td>
                             <input type="number" min="1" max="20" class="form-control form-control-sm" style="width: 75px;"
                                    value="${item.quantity}" onchange="updateComboItemQty(${idx}, this.value)">
@@ -1540,4 +1543,26 @@ document.addEventListener("DOMContentLoaded", function () {
             }
         });
     }
+});
+// Menu thao tác được gắn ngoài khung cuộn; di chuyển nút gốc để giữ handler và quyền.
+document.addEventListener('DOMContentLoaded',()=>{
+    let panel=null,anchor=null,home=null,items=[];
+    const close=()=>{if(!panel)return;items.forEach(x=>{x.button.classList.remove('warehouse-menu-item');x.button.querySelector('.warehouse-menu-label')?.remove();x.parent.append(x.button);});panel.remove();anchor.setAttribute('aria-expanded','false');panel=null;anchor=null;home=null;items=[];};
+    for(const row of document.querySelectorAll('.warehouse-actions')){
+        const button=document.createElement('button');button.type='button';button.className='warehouse-more';button.setAttribute('aria-label','Thao tác kho khác');button.setAttribute('aria-expanded','false');button.innerHTML='<i class="fa-solid fa-ellipsis"></i>';
+        row.append(button);
+        button.addEventListener('click',()=>{
+            if(anchor===button){close();return;}close();anchor=button;home=row;button.setAttribute('aria-expanded','true');
+            panel=document.createElement('div');panel.className='warehouse-menu-panel';
+            const candidates=[row.querySelector('.btn-batches-trigger'),...row.querySelectorAll('.warehouse-secondary button')].filter(Boolean);
+            items=candidates.map(btn=>({button:btn,parent:btn.parentElement}));
+            items.forEach(({button:btn})=>{btn.classList.add('warehouse-menu-item');if(btn.classList.contains('warehouse-icon')){const label=document.createElement('span');label.className='warehouse-menu-label';label.textContent=btn.getAttribute('aria-label')||btn.title;btn.append(label);}panel.append(btn);});
+            document.body.append(panel);
+            const r=button.getBoundingClientRect();panel.style.left=Math.max(8,Math.min(innerWidth-panel.offsetWidth-8,r.right-panel.offsetWidth))+'px';panel.style.top=Math.max(8,r.bottom+panel.offsetHeight+8<=innerHeight?r.bottom+6:r.top-panel.offsetHeight-6)+'px';
+            panel.querySelector('button')?.focus();panel.addEventListener('click',e=>{if(e.target.closest('button'))setTimeout(close,0);});
+        });
+    }
+    document.addEventListener('click',e=>{if(panel&&!panel.contains(e.target)&&!anchor.contains(e.target))close();});
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel){const a=anchor;close();a.focus();}});
+    window.addEventListener('resize',close);document.addEventListener('scroll',e=>{if(panel&&!panel.contains(e.target))close();},true);
 });

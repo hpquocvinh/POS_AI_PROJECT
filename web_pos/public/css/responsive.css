@@ -1,0 +1,91 @@
+/* Khung điều hướng thích ứng kích thước, giữ các chức năng nghiệp vụ trên màn hình đủ lớn. */
+.r5-mobile-gate{display:none}
+.r5-nav-scrim{display:none}
+.r5-app .main-wrapper{min-width:0;overflow-x:clip}
+.r5-app .topbar{height:auto;min-height:70px;gap:12px;padding-block:12px}
+.r5-app .topbar>div:first-child{min-width:0}
+.r5-app .r3-app-title{font-size:clamp(14px,1.4vw,20px)}
+.r5-app .r3-header-actions{flex-shrink:0}
+.r5-app .r3-header-actions .branch-selector-box{max-width:260px}
+.r5-app.r5-sidebar-closed .sidebar{transform:translateX(-100%);visibility:hidden}
+.r5-app.r5-sidebar-closed .main-wrapper{margin-left:0;width:100%}
+.r5-app .modal-dialog{max-height:calc(100dvh - 2rem)}
+.r5-app .modal .modal-content{border-radius:16px;overflow:hidden}
+.r5-app .modal-header{padding:18px 22px;border-bottom:1px solid #e2e8f0}
+.r5-app .modal-footer{border-top:1px solid #e2e8f0;background:#f8fafc}
+.r5-app .modal-body{min-width:0}
+.r5-app .modal .form-label{font-weight:600;color:#475569}
+.r5-app .modal .form-control,.r5-app .modal .form-select{min-height:40px;border-color:#dbe3ee}
+.r5-app .modal .table-responsive{max-width:100%}
+.r5-app .r5-catalog-scroll{overflow-x:auto;border:1px solid #e2e8f0;border-radius:12px;isolation:auto}
+.r5-app #productTable,.r5-app #ingredientTable{min-width:930px;table-layout:auto;font-size:13px}
+.r5-app #productTable th,.r5-app #ingredientTable th{white-space:normal;font-size:11px;line-height:1.35;vertical-align:middle;padding:13px 10px;background:#f1f5f9;color:#526176}
+.r5-app #productTable td,.r5-app #ingredientTable td{padding:11px 10px;vertical-align:middle}
+.r5-app .r5-catalog-scroll th:last-child,.r5-app .r5-catalog-scroll td:last-child{position:sticky;right:0;z-index:2;background:#fff;box-shadow:-5px 0 8px -8px #64748b;border-left:1px solid #e2e8f0}
+.r5-app .r5-catalog-scroll th:last-child{background:#f1f5f9;z-index:3}
+.r5-app .r5-catalog-scroll .table-danger{--bs-table-bg:#fff6f6;--bs-table-hover-bg:#fff0f0}
+.r5-app .r5-catalog-scroll .table-warning{--bs-table-bg:#fffaf0;--bs-table-hover-bg:#fff3d8}
+.r5-app .r5-catalog-scroll .table-danger td:last-child{background:#fff6f6}
+.r5-app .r5-catalog-scroll .table-warning td:last-child{background:#fffaf0}
+.r5-product-cell{display:flex;align-items:flex-start;gap:10px;min-width:190px}
+.r5-item-thumb{width:48px;height:48px;object-fit:cover;border-radius:9px;background:#f1f5f9;flex:none}
+.r5-product-text{min-width:0;max-width:235px;overflow-wrap:anywhere}
+.r5-sku{display:block;font-size:10px;color:#64748b;font-family:monospace;margin-bottom:4px;overflow-wrap:anywhere}
+.r5-combo-tag{display:block;width:max-content;font-size:10px;color:#9a3412;background:#ffedd5;border-radius:5px;padding:3px 6px;margin:4px 0}
+.r5-sale-status{display:inline-flex;align-items:center;gap:4px;padding:6px 10px;border-radius:8px;font-size:11px;font-weight:650;white-space:nowrap;border:1px solid transparent}
+.r5-sale-on{color:#047857;background:#ecfdf5;border-color:#a7f3d0}
+.r5-sale-off{color:#9f1239;background:#fff1f2;border-color:#fecdd3}
+.r5-sale-on:hover,.r5-sale-off:hover{filter:brightness(.96)}
+.r5-warehouse-menu.show{position:fixed!important;inset:auto;transform:none!important;max-width:calc(100vw - 20px);max-height:60vh;overflow:auto;z-index:1048}
+.r5-notice-stack{position:fixed;right:18px;bottom:18px;width:min(370px,calc(100vw - 36px));z-index:1095;display:grid;gap:8px;pointer-events:none}
+.r5-notice-stack .alert{box-shadow:0 6px 24px #0f172a20;pointer-events:auto;margin:0;padding:14px 40px 14px 14px;border:1px solid #dbe3ee;border-radius:12px}
+.r5-app .r4-menu-matrix>.r3-ai-notice{grid-column:1/-1}
+.r5-ai-insight{padding:16px;border:1px solid #c7d2fe;border-radius:12px;background:#f5f7ff;margin-block:12px}
+.r5-app .r4-menu-matrix{grid-auto-rows:minmax(160px,auto)}
+@media(max-width:1200px){.r5-app .topbar{flex-wrap:wrap}.r5-app .r3-header-actions{flex-wrap:wrap;gap:8px!important}.r5-app .content-body{padding:18px}.r5-app .r5-system-status{display:none}}
+@media(max-width:991px){
+.r5-app .sidebar{transform:translateX(-100%);visibility:hidden}
+.r5-app .main-wrapper{margin-left:0;width:100%}
+.r5-app.r5-sidebar-open .sidebar{transform:none;visibility:visible;z-index:1050}
+.r5-app.r5-sidebar-open .r5-nav-scrim:not([hidden]){display:block;position:fixed;inset:0;background:#0f172a80;z-index:1049;border:none}
+}
+@media(max-width:767px){
+.r5-app .r5-desktop-only{display:none!important}
+.r5-app .r5-mobile-gate{display:block}
+.r5-app .topbar{padding:10px;gap:8px}
+.r5-app .r3-app-title{font-size:13px;line-height:1.4}
+.r5-app .r3-header-actions{width:100%;justify-content:space-between}
+.r5-app .r3-header-actions .branch-selector-box{max-width:54%;min-width:115px}
+.r5-app .r3-header-actions .vr{display:none}
+.r5-app .content-body{padding:12px}
+.r5-app .card-custom{min-width:0}
+.r5-app .r3-ai-grid,.r5-app .r4-menu-matrix,.r5-app .r4-stock-priority{grid-template-columns:1fr!important}
+.r5-app .r3-notice-menu{position:fixed!important;inset:120px 10px auto!important;width:auto!important;max-width:none!important;transform:none!important}
+.r5-app .modal-dialog{margin:.75rem}
+.r5-app .modal-body{padding:14px}
+.r5-app .table-responsive{overflow-x:auto}
+}
+
+/* Modal nghiệp vụ dùng phần thân cuộn, giữ tiêu đề và chân thao tác luôn nhìn thấy. */
+.r5-app .modal-dialog .modal-content{max-height:calc(100dvh - 2rem);display:flex;flex-direction:column}
+.r5-app .modal-dialog .modal-body{overflow-y:auto;min-height:0;overscroll-behavior:contain}
+.r5-app .modal-dialog .modal-header,.r5-app .modal-dialog .modal-footer{flex-shrink:0}
+.r5-app .modal-dialog .modal-header{background:#fff}
+.r5-app .modal-dialog .modal-title{color:#172033;font-size:17px}
+.r5-app .modal-dialog .modal-footer .btn{min-height:40px;border-radius:9px}
+
+/* Không che trạng thái và tên món bằng cột ghim. */
+.r5-app .r5-catalog-scroll :is(th,td):last-child{position:static!important;box-shadow:none!important;border-left:0}
+.r5-app #warehouseTabs{display:flex!important;width:100%;padding:6px;background:#eef2f7;border-radius:14px;gap:6px!important}
+.r5-app #warehouseTabs>.nav-item{flex:1;min-width:0}
+.r5-app #warehouseTabs .nav-link{width:100%;height:100%;border:0!important;border-radius:10px!important;background:transparent!important;color:#64748b!important}
+.r5-app #warehouseTabs .nav-link.active{background:#4f46e5!important;color:white!important}
+.r5-app #ingCategoryPills{flex-wrap:nowrap!important;overflow-x:auto;padding:4px 2px 9px;scrollbar-width:thin;overscroll-behavior-inline:contain}
+.r5-app #ingCategoryPills>button{flex:none;white-space:nowrap}
+.r5-app #typeTabGroup{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:5px;padding:5px;background:#eef2f7;border-radius:14px}
+.r5-app #typeTabGroup button{margin:0!important;border-radius:9px!important;border:0!important;white-space:normal;min-height:45px;padding:7px!important;background:transparent!important;color:#475569!important}
+.r5-app #typeTabGroup button.active{background:#4f46e5!important;color:#fff!important}
+.r5-app .r4-shift-tabs{display:flex;width:100%}
+.r5-app .r4-shift-tabs .nav-item{flex:1;min-width:0}
+.r5-app .r4-shift-tabs .nav-link{width:100%;height:100%}
+@media(max-width:700px){.r5-app #warehouseTabs .nav-link,.r5-app #typeTabGroup button{font-size:12px;padding:8px 5px!important}}

@@ -479,3 +479,104 @@ body { background-color: var(--pos-bg); overflow-x: hidden; font-family: 'Plus J
     body.pos-printing #pos-thermal-print .text-center { text-align: center !important; }
     body.pos-printing #pos-thermal-print .text-end { text-align: right !important; }
 }
+
+/* Cấu hình sơ đồ: hai phân khu quản lý, danh sách tự cuộn và xác nhận ngay trong hộp thoại. */
+.fp-dialog{max-width:min(1120px,calc(100vw - 32px))}
+.fp-content{border:0;border-radius:18px;box-shadow:0 20px 60px #0f172a33;overflow:hidden}
+.fp-header{padding:18px 24px;border-bottom:1px solid #e2e8f0;background:#fff}
+.fp-header-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#eef2ff;color:#4f46e5;font-size:21px}
+.fp-body{padding:20px 24px;background:#f7f8fb}
+.fp-layout{display:grid;grid-template-columns:minmax(0, .85fr) minmax(0,1.35fr);gap:16px;align-items:start}
+.fp-panel{min-width:0;background:#fff;border:1px solid #e2e8f0;border-radius:13px;overflow:hidden}
+.fp-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:16px;border-bottom:1px solid #e2e8f0}
+.fp-panel-head h6{font-size:15px;color:#1e293b}
+.fp-panel-head small{font-size:11px}
+.fp-form{background:#f8fafc;padding:14px 16px;border-bottom:1px solid #e2e8f0}
+.fp-form-label{font-size:13px;font-weight:700;color:#4338ca;margin-bottom:10px}
+.fp-form .form-label{color:#475569;margin-bottom:5px}
+.fp-form .form-control,.fp-form .form-select{font-size:13px;background:#fff;border:1px solid #dbe2eb;border-radius:8px;min-height:38px}
+.fp-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.fp-name-field{grid-column:1/-1}
+.fp-form-actions{display:flex;gap:7px;margin-top:12px}
+.fp-form-actions .btn{border-radius:8px;padding:7px 12px;font-weight:600}
+.fp-list-title{padding:13px 16px 6px;font-size:13px;font-weight:700;color:#334155}
+.fp-list{padding:5px 10px 10px;max-height:300px;min-height:72px;overflow:auto;scrollbar-width:thin}
+.fp-filter{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px;padding:5px 16px 8px}
+.fp-filter .form-select,.fp-filter .form-control{font-size:12px}
+.fp-row{display:flex;align-items:center;gap:10px;border:1px solid transparent;border-bottom-color:#edf0f5;padding:10px 6px;min-height:64px}
+.fp-row:last-child{border-bottom-color:transparent}
+.fp-row.fp-selected{background:#eef2ff;border:1px solid #c7d2fe;border-radius:8px}
+.fp-row-info{min-width:0;flex:1}
+.fp-row-name{font-weight:700;color:#1e293b;font-size:13px;overflow-wrap:anywhere}
+.fp-row-meta{display:flex;flex-wrap:wrap;align-items:center;gap:5px;font-size:10px;color:#64748b;margin-top:4px}
+.fp-status{border-radius:20px;padding:2px 7px;white-space:nowrap;font-weight:700}
+.fp-status-active{background:#ecfdf5;color:#047857}
+.fp-status-locked{background:#f1f5f9;color:#64748b}
+.fp-table-icon{display:grid;place-items:center;flex:none;background:#f1f5f9;color:#475569;border-radius:9px;width:33px;height:33px;font-size:16px}
+.fp-row-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end;max-width:48%}
+.fp-row-action{display:inline-flex;align-items:center;gap:4px;padding:5px 6px;border:1px solid #e2e8f0;background:white;border-radius:7px;color:#475569;font-size:10px;white-space:nowrap}
+.fp-row-action:hover{color:#4338ca;background:#eef2ff;border-color:#c7d2fe}
+.fp-row-danger{color:#b91c1c}.fp-row-danger:hover{background:#fef2f2;color:#b91c1c;border-color:#fecaca}
+.fp-empty{text-align:center;color:#64748b;font-size:12px;padding:20px 8px}
+.fp-feedback,.fp-confirmation{border:1px solid #dbeafe;background:#eff6ff;color:#1e40af;padding:10px 14px;border-radius:10px;margin-bottom:14px;font-size:12px}
+.fp-feedback.fp-success{background:#ecfdf5;color:#065f46;border-color:#bbf7d0}
+.fp-feedback.fp-warning{background:#fffbeb;color:#92400e;border-color:#fde68a}
+.fp-feedback.fp-error,.fp-confirmation{background:#fff1f2;color:#991b1b;border-color:#fecdd3}
+.fp-confirmation{padding:14px}
+.fp-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 24px;border-top:1px solid #e2e8f0;background:#fff}
+.fp-footer .small{flex:1;font-size:11px}
+@media(max-width:950px){.fp-layout{grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr)}.fp-row-action span{display:none}.fp-row-action{padding:7px 8px;font-size:13px}.fp-row-actions{max-width:50%}}
+@media(max-width:650px){.fp-dialog{max-width:calc(100vw - 16px);margin:8px auto}.fp-layout{grid-template-columns:1fr}.fp-body{padding:12px}.fp-header,.fp-footer{padding:14px}.fp-list{max-height:240px}.fp-row-action span{display:inline}.fp-row-actions{max-width:54%}}
+
+/* Thanh chọn kênh bán hàng và tác vụ trong ca. */
+.r3-pos-toolbar .order-type-tabs{background:#eef2f7;border:0;padding:5px;gap:5px}
+.r3-pos-toolbar .order-type-btn{color:#475569;font-weight:650;padding:10px 6px;min-width:0;white-space:normal}
+.r3-pos-toolbar .order-type-btn.active{background:#4f46e5;color:#fff;box-shadow:0 3px 7px #4f46e530}
+.r3-pos-toolbar .topbar-action-row{gap:8px;margin-top:12px}
+.r3-pos-toolbar .topbar-pill-btn{color:#334155;background:#fff;border-color:#e2e8f0;font-weight:600;white-space:normal;min-height:42px;line-height:1.4;padding:7px}
+.r3-pos-toolbar .topbar-pill-btn i{color:#4f46e5}
+.r3-pos-toolbar .topbar-pill-btn.btn-reserve-style{color:#334155;background:#fff;border-color:#e2e8f0}
+.r3-pos-toolbar .topbar-pill-btn.btn-reserve-style i{color:#b45309}
+.r3-pos-toolbar .topbar-pill-btn.btn-shift-style{background:#fff;color:#334155;border-color:#e2e8f0}
+.r3-pos-toolbar .topbar-pill-btn.btn-shift-style i{color:#be123c}
+.r3-pos-toolbar .topbar-pill-btn.btn-shift-open{background:#f0fdf4;color:#047857;border-color:#bbf7d0}
+.r3-floor-toolbar .btn-table-touch{border-radius:8px;font-size:12px;min-height:36px;background:#fff;color:#475569;border:1px solid #dbe2eb}
+.r3-floor-toolbar .btn-table-touch:hover{background:#eef2ff;color:#4338ca}
+
+@media(max-width:1100px){.r3-pos-toolbar .topbar-action-row{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* Hai vùng quản lý cao bằng nhau; dùng một thanh cuộn chính thay vì ba vùng cuộn nhỏ. */
+.fp-layout{align-items:stretch}
+.fp-panel{display:flex;flex-direction:column}
+.fp-list{max-height:none;overflow:visible;flex:1}
+.fp-dialog{max-height:calc(100dvh - 2rem)}
+.r4-action-icon{display:grid;place-items:center;width:29px;height:29px;border-radius:9px;background:#eef2ff;flex:none}
+.r3-pos-toolbar .r4-action-icon i{color:#4f46e5!important;font-size:14px}
+.r3-pos-toolbar .topbar-pill-btn{display:flex;gap:8px;align-items:center;justify-content:center}
+#reservationManagerModal .modal-body .nav-pills,#reservationManagerModal .nav-pills{background:#eef2f7!important}
+#reservationManagerModal .nav-link.active{background:#4f46e5;color:#fff}
+#reservationManagerModal .btn-warning{background:#4f46e5;color:white!important;border-color:#4f46e5}
+#reservationManagerModal .btn-warning:hover{background:#4338ca}
+#customAlertModal .modal-dialog{max-width:480px!important}
+.r4-reservation-card{text-align:left;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:12px}
+.r4-reservation-card dl{display:grid;grid-template-columns:minmax(90px,.85fr) minmax(0,1.3fr);gap:8px;margin:0;font-size:13px}
+.r4-reservation-card dt{color:#64748b;font-weight:500}.r4-reservation-card dd{color:#1e293b;font-weight:600;margin:0;overflow-wrap:anywhere}
+.alert-icon-circle.alert-warning{background:#fef3c7;color:#b45309;box-shadow:none}
+.r4-shift-dialog{max-width:960px}
+.r4-shift-tabs{background:#eef2f7;padding:5px;gap:5px;border-radius:12px}
+.r4-shift-tabs .nav-link{border-radius:9px;color:#475569;min-height:44px}
+.r4-shift-tabs .nav-link.active{background:#4f46e5;color:white}
+.r4-shift-context{background:#eef2ff;padding:13px 16px;border-radius:12px;margin-bottom:15px;color:#4338ca;font-weight:600;display:flex;gap:12px;flex-wrap:wrap}
+#shiftModal .shift-card{text-align:left;min-height:88px;padding:14px 16px}
+#shiftModal .shift-card-title{white-space:normal;text-transform:none;font-size:12px}
+#shiftModal .shift-card-value{font-size:20px}
+.r4-shift-breakdown{border:1px solid #e2e8f0;padding:16px;border-radius:12px}
+.r4-shift-bar{height:9px;background:#eef2f7;border-radius:8px;overflow:hidden;margin-top:5px}
+.r4-shift-bar span{display:block;height:100%;background:#4f46e5;border-radius:8px}
+.r4-cash-grid .form-control{min-height:48px;font-size:15px;padding:11px 13px}
+.r4-shift-report{background:white;border:1px solid #e2e8f0;border-radius:14px;padding:20px}
+.r4-shift-report .r4-receipt-section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.r4-shift-report .r4-receipt-section>div{padding:12px;background:#f8fafc;border-radius:9px}
+.r4-close-shift-footer{position:sticky;bottom:-24px;background:white;padding:10px 0;z-index:2;border-top:1px solid #e2e8f0}
+@media(max-width:650px){.r4-shift-report .r4-receipt-section{grid-template-columns:1fr}.r4-close-shift-footer{bottom:-24px}}
+@media print{.r4-shift-report{font-family:monospace;font-size:11px;max-width:78mm;padding:8px}.r4-shift-report .r4-receipt-section{display:block}}

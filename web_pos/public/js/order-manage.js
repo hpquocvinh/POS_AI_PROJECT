@@ -1,6 +1,8 @@
 // public/js/order-manage.js - Xử lý tương tác trang Quản Lý Đơn Hàng
 
-const OM_API = typeof OM_BASE_URL !== 'undefined' ? OM_BASE_URL : '';
+const OM_API = String(document.querySelector('meta[name="smart-base-url"]')?.content || (typeof OM_BASE_URL !== 'undefined' ? OM_BASE_URL : '')).replace(/\/+$/, '');
+const OM_EFFECTIVE_ROLE = String(document.querySelector('meta[name="smart-user-role"]')?.content || (typeof OM_USER_ROLE !== 'undefined' ? OM_USER_ROLE : '')).toLowerCase();
+const OM_CAN_MANAGE = ['admin','manager'].includes(OM_EFFECTIVE_ROLE);
 let activeDatePreset  = 'today';
 let currentPage       = 1;
 let activeReceiptData = null;
@@ -37,7 +39,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Chỉ tải dữ liệu phụ khi người dùng mở tab tương ứng, tránh kéo dài trang và gọi API thừa.
     document.getElementById('om-tab-cancel')?.addEventListener('shown.bs.tab', () => { loadCancelRequests(); loadCancelledOrders(); });
-    document.getElementById('om-tab-reservations')?.addEventListener('shown.bs.tab', loadOrderReservations);
+    document.getElementById('om-tab-reservations')?.addEventListener('shown.bs.tab', () => { loadOrderReservations(); loadReservationCancelRequests(); });
+    const requestedTab = {cancel:'om-tab-cancel', reservations:'om-tab-reservations'}[new URLSearchParams(location.search).get('tab')];
+    if (requestedTab) bootstrap.Tab.getOrCreateInstance(document.getElementById(requestedTab)).show();
 });
 
 // Hiển thị thông báo Toast góc phải màn hình
@@ -73,10 +77,13 @@ function loadOrders(page = 1) {
         payment:     document.getElementById('om-filter-payment').value
     });
 
-    fetch(`${OM_API}/orderManage/getOrders?${params.toString()}`)
-        .then(r => r.json())
+    fetch(`${OM_API}/orderManage/getOrders?${params.toString()}`, {headers: {'Accept': 'application/json'}})
+        .then(async r => {
+            const res = await r.json();
+            if (!r.ok || !res.success) throw new Error(res.message || `Máy chủ trả về lỗi HTTP ${r.status}`);
+            return res;
+        })
         .then(res => {
-            if (!res.success) return;
 
             // Cập nhật số liệu 4 thẻ KPI
             const kpi = res.kpi || {};
@@ -89,8 +96,11 @@ function loadOrders(page = 1) {
             renderOrdersTable(res.orders || []);
             renderPagination(res.current_page, res.total_pages, res.total_records);
         })
-        .catch(() => {
-            showOmToast('Không thể kết nối máy chủ để tải danh sách đơn hàng.', 'error');
+        .catch(err => {
+            console.error('Lỗi tải đơn hàng:', err);
+            const tbody = document.getElementById('om-orders-tbody');
+            if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center text-danger py-4">${escapeHtml('Không thể tải danh sách đơn hàng. Vui lòng thử lại.')}</td></tr>`;
+            showOmToast('Không thể tải danh sách đơn hàng. Vui lòng thử lại.', 'error');
         });
 }
 
@@ -119,20 +129,21 @@ function renderOrdersTable(list) {
         let pmBadge = `<span class="badge bg-success-subtle text-success border border-success-subtle">Tiền mặt</span>`;
         if (['banking', 'bank', 'qr'].includes(pm)) {
             pmBadge = `<span class="badge bg-info-subtle text-info border border-info-subtle">Chuyển khoản</span>`;
-        } else if (['card', 'app', 'wallet', 'momo', 'zalopay'].includes(pm) || ['grab', 'shopee'].includes(type)) {
-            pmBadge = `<span class="badge bg-warning-subtle text-dark border border-warning-subtle">Thẻ / Ví App</span>`;
+        } else if (pm==='app' || ['grab', 'shopee'].includes(type)) {
+            pmBadge = `<span class="badge bg-warning-subtle text-dark border border-warning-subtle">Ứng dụng giao hàng</span>`;
         }
 
+        if(pm==='card') pmBadge='<span class="badge bg-secondary-subtle text-dark">Thẻ (lịch sử)</span>';
         // Định dạng badge trạng thái đơn
         const st = o.order_status || 'completed';
         let stBadge = `<span class="badge bg-success-subtle text-success rounded-pill px-2.5">Hoàn thành</span>`;
-        if (st === 'cancelled') {
-            stBadge = `<span class="badge bg-danger-subtle text-danger rounded-pill px-2.5">Đã hủy</span>`;
+        if (st === 'cancelled' || st === 'refunded') {
+            stBadge = `<span class="badge bg-danger-subtle text-danger rounded-pill px-2.5">${st==='refunded'?'Đã hoàn tiền':'Đã hủy'}</span>`;
         } else if (['pending', 'preparing', 'serving'].includes(st)) {
             stBadge = `<span class="badge bg-warning-subtle text-warning-emphasis rounded-pill px-2.5">Đang phục vụ</span>`;
         }
 
-        const staffName = o.cashier_name || o.cashier_code || 'NV01';
+        const staffName = o.cashier_name || o.cashier_code || '—';
         const custLine  = o.customer_name
             ? `<small class="text-muted d-block"><i class="fa-solid fa-user-check text-primary me-1" style="font-size:10px;"></i>${escapeHtml(o.customer_name)}</small>`
             : '';
@@ -148,9 +159,9 @@ function renderOrdersTable(list) {
             ? `<small class="text-success fw-semibold d-block">Thực thu: ${Math.round(netAmt).toLocaleString('vi-VN')} đ${commRate > 0 ? ` (-${commRate}%)` : ''}</small>`
             : '';
 
-        // Nút hủy đơn chỉ hiển thị khi người dùng có quyền Quản trị viên và đơn chưa bị hủy
+        // Admin/Manager hủy trực tiếp; Cashier gửi yêu cầu để cấp quản lý duyệt
         // Nút hủy đơn dùng data-attribute để tránh lỗi ký tự đặc biệt trên mã đơn cũ
-        const cancelBtn = (OM_IS_ADMIN && st !== 'cancelled')
+        const cancelBtn = (['admin', 'manager', 'cashier'].includes(OM_EFFECTIVE_ROLE) && !['cancelled', 'refunded'].includes(st))
             ? `<button type="button" class="btn btn-sm btn-outline-danger rounded-3 ms-1" title="Hủy đơn / Hoàn tiền"
                        data-order-id="${o.id}" data-order-code="${escapeHtml(o.order_code)}"
                        onclick="openCancelOrderModalFromBtn(this)">
@@ -317,10 +328,10 @@ function openOrderDetail(orderId, autoPrint = false) {
                 </div>
             `).join('');
 
-            // Hiển thị nút Hủy đơn trong Modal nếu có quyền Admin và đơn chưa hủy
+            // Admin/Manager hủy trực tiếp; Cashier gửi yêu cầu hủy nếu đơn còn hiệu lực
             const cancelBtn = document.getElementById('md-btn-cancel-order');
             if (cancelBtn) {
-                if (o.order_status !== 'cancelled') {
+                if (!['cancelled', 'refunded'].includes(o.order_status)) {
                     cancelBtn.classList.remove('d-none');
                     cancelBtn.onclick = () => {
                         orderDetailModal.hide();
@@ -407,7 +418,7 @@ function submitCancelOrder() {
         return;
     }
 
-    fetch(`${OM_API}/orderManage/${OM_USER_ROLE === 'cashier' ? 'requestCancel' : 'cancelOrder'}`, {
+    fetch(`${OM_API}/orderManage/${OM_EFFECTIVE_ROLE === 'cashier' ? 'requestCancel' : 'cancelOrder'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ order_id: orderId, reason: reason })
@@ -459,20 +470,44 @@ function loadOrderReservations() {
     if (!tbody) return;
     fetch(`${OM_API}/orderManage/getReservations`).then(r => r.json()).then(res => {
         if (!res.success) throw new Error(res.message || 'Không thể tải lịch đặt bàn');
-        const rows = res.reservations || [];
+        const filter=document.getElementById('om-reservation-filter')?.value || 'active';
+        const rows = (res.reservations || []).filter(r=>filter==='all' || (filter==='active' ? ['pending','confirmed'].includes(r.status) : ['cancelled','completed'].includes(r.status)));
         if (!rows.length) { tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Chưa có lịch đặt bàn.</td></tr>'; return; }
-        const labels = {pending:'Chờ xác nhận', confirmed:'Đã xác nhận', completed:'Hoàn tất', cancelled:'Đã hủy'};
+        const labels = {pending:'Chờ xác nhận', confirmed:'Đã xác nhận', completed:'Khách đã nhận bàn', cancelled:'Đã hủy'};
         const badges = {pending:'bg-warning text-dark', confirmed:'bg-primary', completed:'bg-success', cancelled:'bg-danger'};
         tbody.innerHTML = rows.map(r => {
             const dt = r.reservation_time ? new Date(String(r.reservation_time).replace(' ', 'T')) : null;
         const when = dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleString('vi-VN') : '—';
             const loc = [r.branch_name, r.area_name, r.table_name].filter(Boolean).join(' · ');
             const note = r.status === 'cancelled' ? (r.cancel_reason || 'Không ghi rõ lý do') : (r.note || '—');
-            return `<tr><td class="text-nowrap">${escapeHtml(when)}</td><td>${escapeHtml(loc)}</td><td><strong>${escapeHtml(r.customer_name || 'Khách')}</strong><small class="d-block text-muted">${escapeHtml(r.customer_phone || '')}</small></td><td class="text-center">${Number(r.guest_count || 0)}</td><td class="text-center"><span class="badge ${badges[r.status] || 'bg-secondary'}">${labels[r.status] || escapeHtml(r.status)}</span></td><td>${escapeHtml(note)}${r.status === 'cancelled' && r.cancelled_by ? `<small class="d-block text-muted">Người hủy: ${escapeHtml(r.cancelled_by)}</small>` : ''}</td></tr>`;
+            const pending = Number(r.cancel_pending)===1;
+            const canCancel = ['pending','confirmed'].includes(r.status) && !pending;
+            const action = canCancel ? `<button class="btn btn-sm btn-outline-danger" data-reservation-id="${Number(r.id)}" data-customer="${escapeHtml(r.customer_name || 'Khách')}" onclick="openReservationCancelFromButton(this)">${OM_CAN_MANAGE ? 'Hủy trực tiếp' : 'Yêu cầu hủy'}</button>` : '—';
+            return `<tr><td class="text-nowrap">${escapeHtml(when)}</td><td>${escapeHtml(loc)}</td><td><strong>${escapeHtml(r.customer_name || 'Khách')}</strong><small class="d-block text-muted">${escapeHtml(r.customer_phone || '')}</small></td><td class="text-center">${Number(r.guest_count || 0)}</td><td class="text-center"><span class="badge ${pending ? 'bg-warning text-dark' : (badges[r.status] || 'bg-secondary')}">${pending ? 'Chờ duyệt hủy' : (labels[r.status] || escapeHtml(r.status))}</span></td><td>${escapeHtml(note)}${r.status === 'cancelled' && r.cancelled_by ? `<small class="d-block text-muted">Người hủy: ${escapeHtml(r.cancelled_by)}</small>` : ''}<div class="mt-2">${action}</div></td></tr>`;
         }).join('');
     }).catch(() => { tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">Không thể tải lịch đặt bàn.</td></tr>'; });
 }
 
+
+function loadReservationCancelRequests() {
+    const tbody = document.getElementById('om-reservation-cancel-requests');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="6" class="text-center py-3 text-muted">Đang tải yêu cầu...</td></tr>';
+    fetch(`${OM_API}/orderManage/getReservationCancelRequests`, {cache:'no-store'}).then(r=>r.json()).then(res=>{
+        if (!res.success) throw new Error(res.message || 'Không tải được yêu cầu hủy.');
+        const rows=res.requests||[];
+        const labels={pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Đã từ chối'};
+        const badges={pending:'bg-warning text-dark',approved:'bg-success',rejected:'bg-secondary'};
+        tbody.innerHTML=rows.map(r=>{
+            const when=r.requested_at ? new Date(String(r.requested_at).replace(' ','T')).toLocaleString('vi-VN') : '—';
+            const actions=OM_CAN_MANAGE && r.status==='pending'
+                ? `<button class="btn btn-sm btn-success me-1" onclick="reviewReservationCancel(${Number(r.id)},'approved')">Duyệt</button><button class="btn btn-sm btn-outline-danger" onclick="reviewReservationCancel(${Number(r.id)},'rejected')">Từ chối</button>`
+                : `<small class="text-muted">${escapeHtml(r.reviewed_by_name||'—')}${r.review_reason ? ' · '+escapeHtml(r.review_reason) : ''}</small>`;
+            const appointment=r.reservation_time ? new Date(String(r.reservation_time).replace(' ','T')).toLocaleString('vi-VN') : '—';
+            return `<tr><td class="text-nowrap">${escapeHtml(when)}</td><td><strong>${escapeHtml(r.customer_name)}</strong><small class="d-block text-muted">${escapeHtml(appointment)} · ${escapeHtml(r.branch_name)} · ${escapeHtml(r.table_name)}</small></td><td>${escapeHtml(r.requested_by_name)}</td><td>${escapeHtml(r.reason)}</td><td><span class="badge ${badges[r.status]||'bg-secondary'}">${labels[r.status]||escapeHtml(r.status)}</span></td><td class="text-end">${actions}</td></tr>`;
+        }).join('') || '<tr><td colspan="6" class="text-center py-4 text-muted">Chưa có yêu cầu hủy đặt bàn.</td></tr>';
+    }).catch(error=>{tbody.innerHTML=`<tr><td colspan="6" class="text-center text-danger py-3">${escapeHtml(error.message)}</td></tr>`;});
+}
 
 function loadCancelRequests() {
     const tbody = document.getElementById('om-cancel-requests-tbody');
@@ -485,7 +520,7 @@ function loadCancelRequests() {
         const badges = {pending:'bg-warning text-dark', approved:'bg-success', rejected:'bg-secondary'};
         tbody.innerHTML = rows.map(r => {
             const when = r.requested_at ? new Date(String(r.requested_at).replace(' ', 'T')).toLocaleString('vi-VN') : '—';
-            const actions = (OM_USER_ROLE === 'admin' || OM_USER_ROLE === 'manager') && r.status === 'pending'
+            const actions = (OM_EFFECTIVE_ROLE === 'admin' || OM_EFFECTIVE_ROLE === 'manager') && r.status === 'pending'
                 ? `<div class="d-flex justify-content-end gap-1"><button class="btn btn-sm btn-success" onclick="reviewCancelRequest(${Number(r.id)}, 'approved')">Duyệt</button><button class="btn btn-sm btn-outline-danger" onclick="reviewCancelRequest(${Number(r.id)}, 'rejected')">Từ chối</button></div>`
                 : (r.reviewed_by_name ? `<small class="text-muted">${escapeHtml(r.reviewed_by_name)}</small>` : '—');
             return `<tr><td class="text-nowrap">${escapeHtml(when)}</td><td class="fw-bold">${escapeHtml(r.order_code || ('#'+r.order_id))}</td><td>${escapeHtml(r.requested_by_name || r.cashier_name || '')}</td><td>${escapeHtml(r.reason || '')}</td><td class="text-center"><span class="badge ${badges[r.status] || 'bg-secondary'}">${labels[r.status] || escapeHtml(r.status)}</span></td><td>${actions}</td></tr>`;
@@ -513,15 +548,76 @@ function loadCancelledOrders() {
     });
 }
 
-function reviewCancelRequest(requestId, decision) {
-    const label = decision === 'approved' ? 'duyệt và hủy/hoàn tiền' : 'từ chối';
-    const reviewReason = decision === 'rejected' ? (window.prompt('Lý do từ chối (không bắt buộc):') || '') : '';
-    if (!window.confirm(`Bạn xác nhận ${label} yêu cầu này?`)) return;
+async function reviewCancelRequest(requestId, decision) {
+    const isApprove = decision === 'approved';
+    const result = await showCustomActionDialog({
+        title: isApprove ? 'Duyệt yêu cầu hủy đơn' : 'Từ chối yêu cầu hủy đơn',
+        message: isApprove
+            ? 'Xác nhận duyệt yêu cầu? Hệ thống sẽ thực hiện hủy/hoàn tiền theo nghiệp vụ.'
+            : 'Xác nhận từ chối yêu cầu hủy đơn.',
+        type: isApprove ? 'warning' : 'danger',
+        confirmText: isApprove ? 'Duyệt yêu cầu' : 'Từ chối',
+        inputLabel: isApprove ? '' : 'Lý do từ chối (bắt buộc)',
+        placeholder: 'Nhập lý do từ chối...',
+        required: !isApprove
+    });
+    if (!result.confirmed) return;
+
     fetch(`${OM_API}/orderManage/reviewCancelRequest`, {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({request_id: requestId, decision, review_reason: reviewReason})
+        body: JSON.stringify({request_id: requestId, decision, review_reason: result.value})
     }).then(r => r.json()).then(res => {
         showOmToast(res.message || (res.success ? 'Đã xử lý yêu cầu.' : 'Không thể xử lý yêu cầu.'), res.success ? 'success' : 'error');
-        if (res.success) { loadCancelRequests(); loadOrders(currentPage); }
+        if (res.success) { loadCancelRequests(); loadOrders(currentPage); window.refreshSmartNotices?.(); }
     }).catch(() => showOmToast('Không thể kết nối để xử lý yêu cầu.', 'error'));
 }
+
+
+async function openReservationCancel(reservationId, customerName) {
+    const result = await showCustomActionDialog({
+        title: OM_CAN_MANAGE ? 'Hủy lịch đặt bàn' : 'Gửi yêu cầu hủy đặt bàn',
+        message: `${OM_CAN_MANAGE ? 'Bạn đang hủy trực tiếp lịch đặt bàn' : 'Yêu cầu hủy lịch đặt bàn'} của ${customerName}. Vui lòng ghi rõ lý do.`,
+        type: 'danger',
+        confirmText: OM_CAN_MANAGE ? 'Xác nhận hủy' : 'Gửi yêu cầu',
+        inputLabel: 'Lý do hủy (bắt buộc)',
+        placeholder: 'Nhập lý do hủy đặt bàn...',
+        required: true
+    });
+    if (!result.confirmed) return;
+
+    const endpoint = OM_CAN_MANAGE ? 'cancelReservationDirect' : 'requestReservationCancel';
+    fetch(`${OM_API}/orderManage/${endpoint}`, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({reservation_id:reservationId, reason:result.value})
+    }).then(r=>r.json()).then(res=>{
+        showOmToast(res.message || 'Đã xử lý.', res.success ? 'success':'error');
+        if(res.success){loadOrderReservations();loadReservationCancelRequests();window.refreshSmartNotices?.();}
+    }).catch(()=>showOmToast('Không thể kết nối để xử lý hủy đặt bàn.','error'));
+}
+
+
+async function reviewReservationCancel(requestId, decision) {
+    const isApprove = decision === 'approved';
+    const result = await showCustomActionDialog({
+        title: isApprove ? 'Duyệt yêu cầu hủy đặt bàn' : 'Từ chối yêu cầu hủy đặt bàn',
+        message: isApprove ? 'Xác nhận duyệt và hủy lịch đặt bàn?' : 'Xác nhận từ chối yêu cầu hủy đặt bàn?',
+        type: isApprove ? 'warning' : 'danger',
+        confirmText: isApprove ? 'Duyệt yêu cầu' : 'Từ chối',
+        inputLabel: isApprove ? '' : 'Lý do từ chối (bắt buộc)',
+        placeholder: 'Nhập lý do từ chối...',
+        required: !isApprove
+    });
+    if (!result.confirmed) return;
+
+    fetch(`${OM_API}/orderManage/reviewReservationCancelRequest`, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({request_id:requestId,decision,review_reason:result.value})
+    }).then(r=>r.json()).then(res=>{
+        showOmToast(res.message || 'Đã xử lý.',res.success?'success':'error');
+        if(res.success){loadOrderReservations();loadReservationCancelRequests();window.refreshSmartNotices?.();}
+    }).catch(()=>showOmToast('Không thể kết nối để duyệt yêu cầu.','error'));
+}
+
+function openReservationCancelFromButton(button) { openReservationCancel(Number(button.dataset.reservationId), button.dataset.customer || 'Khách'); }

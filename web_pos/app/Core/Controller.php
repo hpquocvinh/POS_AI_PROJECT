@@ -2,14 +2,25 @@
 // app/Core/Controller.php
 // Base Controller cung cấp các phương thức dùng chung cho toàn bộ hệ thống MVC
 
+require_once __DIR__ . '/BranchContext.php';
+
 class Controller {
-    public function model($model) {
+    protected function model($model) {
         require_once "../app/Models/" . $model . ".php";
         return new $model();
     }
 
-    public function view($view, $data = []) {
+    protected function view($view, $data = []) {
         if (is_array($data)) {
+            // Layout dùng chung danh sách chi nhánh; View chỉ nhận dữ liệu, không tự truy vấn DB.
+            if ($view !== 'auth/login' && isset($_SESSION['user'])) {
+                try {
+                    $data['headerBranches'] = $this->model('BranchModel')->getActiveBranches();
+                } catch (Throwable $e) {
+                    error_log('[Header branches] ' . $e->getMessage());
+                    $data['headerBranches'] = [];
+                }
+            }
             extract($data);
         }
 
@@ -38,12 +49,7 @@ class Controller {
      * Lấy ID chi nhánh đang vận hành (0 = Toàn chuỗi - chỉ dành cho Admin)
      */
     protected function getActiveBranchId() {
-        $role = $this->getCurrentRole();
-        $assignedBranch = (int)($_SESSION['user']['branch_id'] ?? 1);
-        if ($role !== 'admin') {
-            return $assignedBranch;
-        }
-        return isset($_SESSION['current_branch_id']) ? (int)$_SESSION['current_branch_id'] : $assignedBranch;
+        return BranchContext::forController($_SESSION, defined('ACTIVE_CONTROLLER') ? ACTIVE_CONTROLLER : '');
     }
 
     /**

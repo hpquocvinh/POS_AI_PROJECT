@@ -13,188 +13,58 @@
     <!-- ApexCharts -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/apexcharts@3.45.1/dist/apexcharts.css">
     <!-- Modern SaaS Admin Theme -->
-    <?php $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/public'); ?>
+    <?php $assetBase = rtrim(BASE_URL, '/'); ?>
     <link rel="stylesheet" href="<?= $assetBase ?>/css/modern-admin.css?v=<?= time() ?>">
-    <style>
-        :root {
-            --sidebar-width: 260px;
-            --primary: #4f46e5;
-            --primary-soft: #e0e7ff;
-            --bg-main: #f8fafc;
-            --dark-sidebar: #0f172a;
-            --card-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
-        }
-        body {
-            font-family: 'Plus Jakarta Sans', sans-serif;
-            background-color: var(--bg-main);
-            color: #334155;
-            overflow-x: hidden;
-        }
-        .sidebar {
-            width: var(--sidebar-width);
-            height: 100vh;
-            position: fixed;
-            top: 0;
-            left: 0;
-            background-color: var(--dark-sidebar);
-            color: #94a3b8;
-            z-index: 1000;
-            display: flex;
-            flex-direction: column;
-            transition: all 0.3s;
-        }
-        .sidebar-brand {
-            padding: 24px;
-            font-size: 18px;
-            font-weight: 700;
-            color: #ffffff;
-            border-bottom: 1px solid #1e293b;
-        }
-        .sidebar-menu {
-            padding: 16px 12px;
-            flex-grow: 1;
-            overflow-y: auto;
-        }
-        .menu-header {
-            font-size: 11px;
-            text-transform: uppercase;
-            letter-spacing: 1px;
-            color: #64748b;
-            font-weight: 700;
-            margin: 16px 12px 8px 12px;
-        }
-        .nav-link-custom {
-            display: flex;
-            align-items: center;
-            padding: 10px 14px;
-            color: #94a3b8;
-            border-radius: 10px;
-            font-size: 14px;
-            font-weight: 500;
-            text-decoration: none;
-            margin-bottom: 4px;
-            transition: all 0.2s;
-        }
-        .nav-link-custom:hover {
-            color: #ffffff;
-            background-color: rgba(255, 255, 255, 0.05);
-        }
-        .nav-link-custom.active {
-            color: #ffffff;
-            background-color: var(--primary);
-            box-shadow: 0 4px 12px rgba(79, 70, 229, 0.35);
-        }
-        .nav-link-custom i {
-            width: 24px;
-            font-size: 16px;
-        }
-        .main-wrapper {
-            margin-left: var(--sidebar-width);
-            width: calc(100% - var(--sidebar-width));
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-            overflow-x: hidden;
-        }
-        .topbar {
-            height: 70px;
-            background-color: #ffffff;
-            border-bottom: 1px solid #e2e8f0;
-            padding: 0 24px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            position: sticky;
-            top: 0;
-            z-index: 999;
-        }
-        .content-body {
-            padding: 24px;
-            flex-grow: 1;
-        }
-        .card-custom {
-            background: #ffffff;
-            border-radius: 16px;
-            border: 1px solid #e2e8f0;
-            box-shadow: var(--card-shadow);
-            min-width: 0;
-        }
-        .badge-ai-pill {
-            background: linear-gradient(135deg, #a855f7 0%, #6366f1 100%);
-            color: white;
-            font-size: 11px;
-            padding: 4px 10px;
-            border-radius: 12px;
-            font-weight: 600;
-        }
-        .content-body-pos {
-            padding: 16px !important;
-            flex-grow: 1;
-            width: 100% !important;
-            box-sizing: border-box !important;
-        }
-        .branch-selector-box {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 999px;
-            padding: 4px 12px;
-        }
-        .branch-selector-box select {
-            border: none !important;
-            background: transparent !important;
-            font-size: 12.5px !important;
-            font-weight: 700 !important;
-            color: #0f172a !important;
-            height: auto !important;
-            padding: 2px 22px 2px 2px !important;
-            cursor: pointer;
-        }
-        .branch-selector-box select:focus {
-            box-shadow: none !important;
-        }
-    </style>
+    <link rel="stylesheet" href="<?= $assetBase ?>/css/layout.css?v=20261229-10">
+    <meta name="smart-user-role" content="<?= htmlspecialchars($_SESSION['user']['role']??'', ENT_QUOTES, 'UTF-8') ?>">
+    <meta name="smart-base-url" content="<?= htmlspecialchars(BASE_URL, ENT_QUOTES, 'UTF-8') ?>">
+    <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+    <script src="<?= $assetBase ?>/js/request-security.js?v=20261229-10"></script>
+
+    <link rel="stylesheet" href="<?= $assetBase ?>/css/responsive.css?v=20261229-10">
 </head>
-<body>
+<body class="r5-app">
 
 <?php
-$currentUri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-$basePath   = parse_url(BASE_URL, PHP_URL_PATH) ?? '';
-$route      = '/' . trim(str_replace($basePath, '', $currentUri), '/');
-if ($route === '/') {
-    $route = '/dashboard';
+// Dùng đúng đường dẫn đã được bộ định tuyến xác thực; không phụ thuộc vào
+// parse_url(REQUEST_URI), vốn có thể trả lỗi khi URL bắt đầu bằng nhiều dấu /.
+$rawRoute = is_string($_GET['url'] ?? null) ? $_GET['url'] : '';
+$routeParts = explode('/', trim($rawRoute, '/'));
+$controllerKey = defined('ACTIVE_CONTROLLER') ? ACTIVE_CONTROLLER : strtolower(str_replace(['-', '_'], '', $routeParts[0] ?: 'dashboard'));
+$actionKey = strtolower($routeParts[1] ?? 'index');
+$route = '/' . $controllerKey;
+if ($controllerKey === 'ai') {
+    $route .= '/' . ($actionKey === 'index' ? 'forecast' : $actionKey);
+} elseif (isset($routeParts[1]) && $actionKey !== 'index') {
+    $route .= '/' . $actionKey;
 }
 
 if (!function_exists('isMenuActive')) {
     function isMenuActive($prefix, $route) {
+        $prefix = strtolower(rtrim($prefix, '/'));
+        $route = strtolower($route);
         return ($route === $prefix || strpos($route, $prefix . '/') === 0) ? 'active' : '';
     }
 }
 
 $currentUserRole = strtolower($_SESSION['user']['role'] ?? 'cashier');
 $isManagement    = in_array($currentUserRole, ['admin', 'manager'], true);
-$activeBranchId  = ($currentUserRole === 'admin') ? (int)($_SESSION['current_branch_id'] ?? ($_SESSION['user']['branch_id'] ?? 1)) : (int)($_SESSION['user']['branch_id'] ?? 1);
-if (strpos($route, '/pos') === 0 && $activeBranchId <= 0) { $activeBranchId = (int)($_SESSION['user']['branch_id'] ?? 1); }
+$isWorkingPage = in_array($controllerKey,['pos','order'],true);
+$headerActiveBranchId = BranchContext::forController($_SESSION,$controllerKey);
 
-$headerBranches = [];
-try {
-    $hDb = Database::getInstance();
-    $headerBranches = $hDb->query("SELECT id, branch_code, branch_name FROM branches WHERE status = 1 ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
-} catch (Throwable $e) {
-    $headerBranches = [['id' => 1, 'branch_code' => 'CN01', 'branch_name' => 'CN Bình Thạnh (Trụ sở)']];
-}
+$headerBranches = $headerBranches ?? [];
 
 $roleDisplayNames = [
     'admin'   => 'Quản trị viên',
     'manager' => 'Quản lý cửa hàng',
-    'cashier' => 'Thu ngân POS'
+    'cashier' => !empty($_SESSION['user']['is_shift_lead']) ? 'Trưởng ca' : 'Nhân viên'
 ];
 ?>
 
+<?php $desktopOnly = preg_match('#^/(pos|product|category|staff|customer)(/|$)#i', $route) === 1; ?>
+<button class="r5-nav-scrim" id="r5-nav-scrim" aria-label="Đóng menu" hidden></button>
 <!-- Sidebar Menu -->
-<aside class="sidebar">
+<aside class="sidebar" id="r5-sidebar">
     <div class="sidebar-brand d-flex align-items-center justify-content-between">
         <div class="d-flex align-items-center">
             <i class="fa-solid fa-mug-hot text-primary me-2 fs-4"></i>
@@ -206,7 +76,7 @@ $roleDisplayNames = [
         <?php if ($isManagement): ?>
         <div class="menu-header">TỔNG QUAN</div>
         <a href="<?= BASE_URL ?>/dashboard" class="nav-link-custom <?= isMenuActive('/dashboard', $route) ?>">
-            <i class="fa-solid fa-chart-pie"></i> Dashboard
+            <i class="fa-solid fa-chart-pie"></i> Dashboard <span class="badge-ai-pill ms-auto">AI</span>
         </a>
         <?php endif; ?>
 
@@ -215,17 +85,17 @@ $roleDisplayNames = [
             <i class="fa-solid fa-cash-register"></i> Màn Hình POS
         </a>
 
-        <?php if ($isManagement): ?>
         <a href="<?= BASE_URL ?>/product" class="nav-link-custom <?= isMenuActive('/product', $route) ?>">
-            <i class="fa-solid fa-box-archive"></i> Sản Phẩm & Kho
+            <i class="fa-solid fa-box-archive"></i> Sản Phẩm & Kho <?php if ($isManagement): ?><span class="r3-nav-count d-none" data-notice-count="warehouse"></span><?php endif; ?>
         </a>
+        <?php if ($isManagement): ?>
         <a href="<?= BASE_URL ?>/category" class="nav-link-custom <?= isMenuActive('/category', $route) ?>">
-            <i class="fa-solid fa-layer-group"></i> Quản Lý Danh Mục 
+            <i class="fa-solid fa-layer-group"></i> Quản Lý Danh Mục
         </a>
         <?php endif; ?>
 
         <a href="<?= BASE_URL ?>/orderManage" class="nav-link-custom <?= isMenuActive('/orderManage', $route) ?>">
-            <i class="fa-solid fa-receipt"></i> Đơn Hàng
+            <i class="fa-solid fa-receipt"></i> Đơn Hàng <?php if ($isManagement): ?><span class="r3-nav-count d-none" data-notice-count="orders"></span><?php endif; ?>
         </a>
         <a href="<?= BASE_URL ?>/customer" class="nav-link-custom <?= isMenuActive('/customer', $route) ?>">
             <i class="fa-solid fa-users"></i> Khách Hàng
@@ -233,15 +103,15 @@ $roleDisplayNames = [
 
         <?php if ($isManagement): ?>
         <a href="<?= BASE_URL ?>/staff" class="nav-link-custom <?= isMenuActive('/staff', $route) ?>">
-            <i class="fa-solid fa-user-shield"></i> Nhân Viên & Nhật Ký
+            <i class="fa-solid fa-user-shield"></i> Nhân Viên & Nhật Ký <?php if ($isManagement): ?><span class="r3-nav-count d-none" data-notice-count="audit"></span><?php endif; ?>
         </a>
 
         <div class="menu-header">TRÍ TUỆ NHÂN TẠO (AI)</div>
         <a href="<?= BASE_URL ?>/ai/forecast" class="nav-link-custom <?= isMenuActive('/ai/forecast', $route) ?>">
             <i class="fa-solid fa-brain"></i> Dự Báo Bán Hàng <span class="badge-ai-pill ms-auto">AI</span>
         </a>
-        <a href="<?= BASE_URL ?>/ai/trends" class="nav-link-custom <?= isMenuActive('/ai/trends', $route) ?>">
-            <i class="fa-solid fa-chart-line"></i> Phân Tích Xu Hướng
+        <a href="<?= BASE_URL ?>/ai/trendsDashboard" class="nav-link-custom <?= isMenuActive('/ai/trendsDashboard', $route) ?>">
+            <i class="fa-solid fa-chart-line"></i> Phân Tích Xu Hướng <span class="badge-ai-pill ms-auto">AI</span>
         </a>
         <?php endif; ?>
     </div>
@@ -267,28 +137,42 @@ $roleDisplayNames = [
     <!-- Topbar -->
     <header class="topbar">
         <div class="d-flex align-items-center">
-            <h5 class="fw-bold m-0 text-dark">Hệ Thống Quản Lý Bán Hàng Chuỗi F&B Tích Hợp AI</h5>
+            <button type="button" id="r5-sidebar-toggle" class="btn btn-light border me-2" aria-label="Menu điều hướng" aria-controls="r5-sidebar" aria-expanded="true"><i class="fa-solid fa-bars"></i></button>
+            <h5 class="fw-bold m-0 text-dark r3-app-title">Hệ Thống Quản Lý Bán Hàng Chuỗi F&B Tích Hợp AI</h5>
         </div>
-        <div class="d-flex align-items-center gap-3">
-            <div class="branch-selector-box" title="<?= $currentUserRole === 'admin' ? 'Chuyển đổi chi nhánh vận hành' : 'Chi nhánh làm việc được phân công' ?>">
+        <div class="d-flex align-items-center gap-3 r3-header-actions">
+            <div class="branch-selector-box <?= $currentUserRole === 'admin' ? 'r4-branch-selectable' : '' ?>" title="<?= $currentUserRole === 'admin' ? 'Chuyển đổi chi nhánh vận hành' : 'Chi nhánh làm việc được phân công' ?>">
                 <i class="fa-solid fa-store text-primary" style="font-size: 13px;"></i>
-                <select id="global-branch-selector" class="form-select form-select-sm"
+                <select id="global-branch-selector" data-scope="<?= $isWorkingPage ? 'working' : 'report' ?>" data-current="<?= (int)$headerActiveBranchId ?>" aria-label="Chi nhánh đang làm việc" class="form-select form-select-sm"
                         onchange="handleGlobalBranchChange(this)"
                         <?= $currentUserRole !== 'admin' ? 'disabled' : '' ?>>
-                    <?php if ($currentUserRole === 'admin' && strpos($route, '/pos') === false): ?>
-                        <option value="0" <?= $activeBranchId === 0 ? 'selected' : '' ?>>Toàn chuỗi (Tất cả CN)</option>
+                    <?php if ($currentUserRole === 'admin' && !$isWorkingPage): ?>
+                        <option value="0" <?= $headerActiveBranchId === 0 ? 'selected' : '' ?>>Toàn chuỗi (Tất cả CN)</option>
                     <?php endif; ?>
                     <?php foreach ($headerBranches as $br): ?>
-                        <option value="<?= (int)$br['id'] ?>" <?= (int)$br['id'] === $activeBranchId ? 'selected' : '' ?>>
+                        <option value="<?= (int)$br['id'] ?>" <?= (int)$br['id'] === $headerActiveBranchId ? 'selected' : '' ?>>
                             <?= htmlspecialchars($br['branch_name']) ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
+                <?php if ($currentUserRole === 'admin'): ?><i class="fa-solid fa-chevron-down r4-branch-chevron" aria-hidden="true"></i><?php endif; ?>
             </div>
 
-            <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 rounded-pill">
-                <i class="fa-solid fa-circle-dot me-1"></i> Database Online
+            <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 rounded-pill r5-system-status">
+                <i class="fa-solid fa-circle-dot me-1"></i> Hệ thống sẵn sàng
             </span>
+            <?php if ($isManagement): ?>
+            <div id="r3-notifications" class="dropdown r3-notifications" data-base="<?= htmlspecialchars($assetBase, ENT_QUOTES, 'UTF-8') ?>" data-role="<?= htmlspecialchars($currentUserRole, ENT_QUOTES, 'UTF-8') ?>" data-branch="<?= (int)$headerActiveBranchId ?>">
+                <button class="r3-bell" type="button" id="r3-bell" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Thông báo vận hành"><i class="fa-regular fa-bell"></i><span id="r3-bell-count" class="r3-bell-count d-none"></span></button>
+                <div class="dropdown-menu dropdown-menu-end r3-notice-menu" aria-labelledby="r3-bell">
+                    <div class="r3-notice-head"><div><strong>Thông báo vận hành</strong><div class="small text-muted"><?= $currentUserRole==='admin'?'Toàn chuỗi':'Chi nhánh được phân công' ?></div></div><button class="btn btn-sm btn-light" type="button" id="r3-notice-refresh" aria-label="Làm mới"><i class="fa-solid fa-rotate"></i></button></div>
+                    <div id="r3-notice-list" class="r3-notice-list" aria-live="polite"><div class="p-3 text-muted small">Đang tải thông báo…</div></div>
+                    <div id="r3-notice-status" class="r3-notice-footer small text-muted">Tự cập nhật mỗi 15 giây</div>
+                </div>
+            </div>
+            <div id="r3-notice-toast" class="r3-notice-toast d-none" role="status"></div>
+            <script defer src="<?= $assetBase ?>/js/notifications.js?v=20261229-10"></script>
+            <?php endif; ?>
             <div class="vr my-2"></div>
             <a href="<?= BASE_URL ?>/auth/logout" class="btn btn-outline-danger btn-sm rounded-pill px-3">
                 <i class="fa-solid fa-power-off me-1"></i> Đăng xuất
@@ -296,29 +180,13 @@ $roleDisplayNames = [
         </div>
     </header>
 
-    <script>
-        async function handleGlobalBranchChange(sel) {
-            const branchId = sel.value;
-            const fd = new FormData();
-            fd.append('branch_id', branchId);
-
-            try {
-                const res = await fetch('<?= BASE_URL ?>/staff/switchBranch', { method: 'POST', body: fd });
-                const data = await res.json();
-                if (data.success) {
-                    localStorage.setItem('pos_selected_branch', branchId);
-                    location.reload();
-                } else if (typeof showCustomAlert === 'function') {
-                    showCustomAlert(data.message || 'Không thể chuyển chi nhánh!', 'Thông báo', 'warning');
-                }
-            } catch (e) {
-                console.error(e);
-            }
-        }
-    </script>
+    <script>window.SMART_LAYOUT_BASE = <?= json_encode($assetBase, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;</script>
 
     <!-- Content Body -->
-    <main class="<?= (strpos($_SERVER['REQUEST_URI'], 'pos') !== false) ? 'content-body-pos' : 'content-body' ?>">
+    <?php if ($desktopOnly): ?>
+    <section class="r5-mobile-gate card-custom p-4 m-3"><i class="fa-solid fa-desktop fs-3 text-primary mb-3"></i><h5>Chức năng dành cho màn hình lớn</h5><p class="text-muted">Để thao tác nghiệp vụ chính xác, vui lòng mở trang này trên máy tính hoặc tablet màn hình rộng.</p><a class="btn btn-primary" href="<?= BASE_URL ?><?= $isManagement ? '/dashboard' : '/orderManage' ?>">Xem <?= $isManagement ? 'tổng quan' : 'đơn hàng' ?></a></section>
+    <?php endif; ?>
+    <main class="<?= (strpos($route, '/pos') === 0) ? 'content-body-pos' : 'content-body' ?><?= $desktopOnly ? ' r5-desktop-only' : '' ?>">
         <?php if (!empty($_SESSION['flash_error'])): ?>
             <div class="alert alert-warning border-0 shadow-sm rounded-3 mb-3 d-flex align-items-center">
                 <i class="fa-solid fa-triangle-exclamation me-2"></i>

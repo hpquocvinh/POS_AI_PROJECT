@@ -195,3 +195,15 @@
     border-color: #dbe3ee #dbe3ee #fff;
 }
 #omWorkflowTabContent > .tab-pane { padding-top: 2px; }
+
+/* Điều hướng giữa lịch sử hóa đơn, yêu cầu hủy và đặt bàn. */
+.r3-workflow-tabs.nav-tabs{display:flex;gap:5px;background:#eef2f7;border:1px solid #e2e8f0;border-radius:13px;padding:5px;width:fit-content;max-width:100%;flex-wrap:wrap}
+.r3-workflow-tabs.nav-tabs .nav-link{display:flex;align-items:center;gap:3px;color:#64748b;border:0!important;border-radius:9px!important;font-weight:650;background:transparent;padding:11px 17px;margin:0;white-space:nowrap}
+.r3-workflow-tabs.nav-tabs .nav-link:hover{background:#fff;color:#4338ca}
+.r3-workflow-tabs.nav-tabs .nav-link.active{background:#4f46e5!important;color:#fff!important;box-shadow:0 2px 6px #4f46e52e}
+
+@media(max-width:1100px){.r3-workflow-tabs.nav-tabs .nav-link{padding:9px 10px}}
+@media(max-width:650px){.r3-workflow-tabs.nav-tabs{width:100%}.r3-workflow-tabs.nav-tabs .nav-item{flex:1}.r3-workflow-tabs.nav-tabs .nav-link{width:100%;justify-content:center;white-space:normal}}
+
+.r3-workflow-tabs.nav-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+.r3-workflow-tabs.nav-tabs .nav-link{width:100%;justify-content:center;white-space:normal;min-height:46px}

@@ -1,5 +1,5 @@
 <?php require_once APP_PATH . '/Views/layouts/header.php'; ?>
-<?php $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/public'); ?>
+<?php $assetBase = rtrim(BASE_URL, '/'); ?>
 <link rel="stylesheet" href="<?= $assetBase ?>/css/product-warehouse.css?v=<?= time() ?>">
 
 <?php
@@ -7,10 +7,14 @@
     $ingList  = $ingredients ?? ($data['ingredients'] ?? []);
     $prodList = $allProducts ?? ($data['allProducts'] ?? []);
     $isManageStock = false;
-    $isCombo       = false;
+    $draft = $aiDraft ?? null;
+    $isCombo = (bool)$draft;
 ?>
 
 <div id="alertContainer"></div>
+<?php if ($draft): ?>
+<div class="alert alert-primary"><strong>Combo từ gợi ý AI</strong> · Tên, món thành phần và giá tham khảo đã được điền. Kiểm tra trước khi lưu vào thực đơn. <?= !$draft['cost_known'] ? 'Một số món chưa có giá vốn; cần kiểm tra lại lợi nhuận.' : '' ?></div>
+<?php endif; ?>
 
 <div class="d-flex align-items-center justify-content-between mb-4">
     <div>
@@ -24,7 +28,8 @@
 
 <form id="createProductForm" action="<?= BASE_URL ?>/product/store" method="POST" enctype="multipart/form-data">
     <input type="hidden" name="recipe_items_json" id="recipeItemsJson" value="[]">
-    <input type="hidden" name="combo_items_json" id="comboItemsJson" value="[]">
+    <input type="hidden" name="create_product_token" value="<?= htmlspecialchars($_SESSION['create_product_token'] ?? '', ENT_QUOTES) ?>">
+    <input type="hidden" name="combo_items_json" id="comboItemsJson" value="<?= htmlspecialchars(json_encode($draft['items'] ?? [], JSON_UNESCAPED_UNICODE), ENT_QUOTES) ?>">
     <input type="hidden" name="modifiers_config" id="modifiersConfigJson" value="[]">
 
     <div class="row g-4">
@@ -34,7 +39,7 @@
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <h5 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-circle-info me-2"></i>Thông Tin Cơ Bản & Biên Lợi Nhuận</h5>
                     <div class="form-check form-switch bg-warning-subtle border border-warning rounded-pill px-3 py-1">
-                        <input class="form-check-input ms-0 me-2" type="checkbox" role="switch" id="toggleIsCombo" name="is_combo" value="1">
+                        <input class="form-check-input ms-0 me-2" type="checkbox" role="switch" id="toggleIsCombo" name="is_combo" value="1" <?= $isCombo ? "checked" : "" ?>>
                         <label class="form-check-label fw-bold text-warning-emphasis small" for="toggleIsCombo">
                             <i class="fa-solid fa-layer-group me-1"></i>Đây là Gói Combo Ưu Đãi
                         </label>
@@ -45,7 +50,7 @@
                     <div class="col-md-6">
                         <label class="form-label fw-semibold">Mã SKU <span class="text-danger">*</span></label>
                         <div class="input-group">
-                            <input type="text" name="product_code" id="productCodeInput" class="form-control" placeholder="VD: TXKW01 hoặc CB01" required>
+                            <input type="text" name="product_code" id="productCodeInput" value="<?= htmlspecialchars($draft['code'] ?? '', ENT_QUOTES) ?>" class="form-control" placeholder="VD: TXKW01 hoặc CB01" required>
                             <button type="button" id="btnAutoSku" class="btn btn-outline-primary"><i class="fa-solid fa-wand-magic-sparkles me-1"></i>Tạo mã</button>
                         </div>
                     </div>
@@ -55,21 +60,21 @@
                         <select name="category_id" id="categorySelect" class="form-select" required>
                             <option value="">-- Chọn danh mục --</option>
                             <?php foreach ($cats as $cat): ?>
-                                <option value="<?= $cat->id ?>"><?= htmlspecialchars($cat->category_name) ?></option>
+                                <option value="<?= $cat->id ?>" <?= (int)($draft['category'] ?? 0)===(int)$cat->id ? "selected" : "" ?>><?= htmlspecialchars($cat->category_name) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
 
                     <div class="col-md-12">
                         <label class="form-label fw-semibold">Tên sản phẩm / Tên gói Combo <span class="text-danger">*</span></label>
-                        <input type="text" name="product_name" id="productNameInput" class="form-control" placeholder="VD: Trà Xanh Kiwi hoặc Combo Sáng Tỉnh Táo (Cà phê + Bánh)" required>
+                        <input type="text" name="product_name" id="productNameInput" value="<?= htmlspecialchars($draft['name'] ?? '', ENT_QUOTES) ?>" class="form-control" placeholder="VD: Trà Xanh Kiwi hoặc Combo Sáng Tỉnh Táo (Cà phê + Bánh)" required>
                     </div>
 
                     <!-- Giá bán, Giá Cost & Bảng tính Lãi gộp / Margin % thời gian thực -->
                     <div class="col-md-4">
                         <label class="form-label fw-semibold">Giá bán (VNĐ) <span class="text-danger">*</span></label>
                         <div class="input-group">
-                            <input type="number" step="any" min="1" max="100000000" name="price" id="salePriceInput" class="form-control fw-bold text-primary" placeholder="0" required>
+                            <input type="number" step="any" min="1" max="100000000" name="price" id="salePriceInput" value="<?= htmlspecialchars((string)($draft['price'] ?? ''), ENT_QUOTES) ?>" class="form-control fw-bold text-primary" placeholder="0" required>
                             <span class="input-group-text">đ</span>
                         </div>
                     </div>
@@ -80,7 +85,7 @@
                             <span id="autoCostBadge" class="badge bg-info-subtle text-info ms-1">Tự tính theo BOM</span>
                         </label>
                         <div class="input-group">
-                            <input type="number" step="any" min="0" max="100000000" name="cost_price" id="costPriceInput" class="form-control" value="0">
+                            <input type="number" step="any" min="0" max="100000000" name="cost_price" id="costPriceInput" class="form-control" value="<?= (float)($draft['cost'] ?? 0) ?>">
                             <span class="input-group-text">đ</span>
                         </div>
                     </div>
@@ -182,7 +187,7 @@
                         <select id="comboProductSelect" class="form-select">
                             <option value="">-- Chọn món lẻ trong thực đơn --</option>
                             <?php foreach ($prodList as $p): ?>
-                                <?php if (empty($p->is_combo)): ?>
+                                <?php if (empty($p->is_combo) && (int)$p->status === 1): ?>
                                     <option value="<?= $p->id ?>"
                                             data-name="<?= htmlspecialchars($p->product_name) ?>"
                                             data-price="<?= (float)$p->price ?>"

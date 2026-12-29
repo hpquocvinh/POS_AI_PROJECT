@@ -31,10 +31,17 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
         <!-- CỘT TRÁI: ĐIỀU HƯỚNG, SƠ ĐỒ BÀN & THỰC ĐƠN -->
         <div class="col-lg-8 col-md-7 pos-left-scroll">
             
-            <!-- HEADER BAR + MULTI-BRANCH + 3 TAB BÁN HÀNG + 3 NÚT CHỨC NĂNG -->
-            <div class="pos-card p-2 mb-3">
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-2 mb-2 border-bottom px-1">
-                    <div class="d-flex align-items-center gap-2">
+            <!-- Thông tin chi nhánh/ca và điều hướng các nghiệp vụ bán hàng. -->
+            <div class="pos-card r3-pos-toolbar p-3 mb-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-2 mb-3 px-1">
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <?php
+                            $posBranchLabel = 'Chi nhánh';
+                            foreach (($headerBranches ?? []) as $headerBranch) {
+                                if ((int)$headerBranch['id'] === (int)($activeBranchId ?? 0)) { $posBranchLabel = $headerBranch['branch_name']; break; }
+                            }
+                        ?>
+                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill px-3 py-2" id="pos-active-branch"><i class="bi bi-shop me-1"></i><?= htmlspecialchars($posBranchLabel, ENT_QUOTES, 'UTF-8') ?></span>
                         <span class="badge <?= !empty($activeShift) ? 'bg-success' : 'bg-danger' ?> rounded-pill px-3 py-2 d-inline-flex align-items-center gap-1" id="shift-status-badge">
                             <i class="bi bi-clock-history"></i> <span id="current-shift-name-label"><?= !empty($activeShift) ? htmlspecialchars($activeShift['shift_name']) : 'Chưa Mở Ca' ?></span>
                         </span>
@@ -67,23 +74,23 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                     </button>
                 </div>
 
-                <!-- 3 NÚT CHỨC NĂNG CỐ ĐỊNH GIỐNG LAYOUT MẪU -->
+                <!-- Các nghiệp vụ trong ca, độc lập với kênh đang bán. -->
                 <div class="topbar-action-row">
                     <button type="button" class="topbar-pill-btn" onclick="openOrderHistoryModal()">
-                        <i class="bi bi-clock-history text-primary"></i> Lịch sử đơn trong ca
+                        <span class="r4-action-icon"><i class="fa-solid fa-receipt"></i></span> Lịch sử đơn trong ca
                     </button>
                     <button type="button" class="topbar-pill-btn btn-reserve-style" onclick="openReservationManagerModal()">
-                        <i class="bi bi-calendar-event"></i> Quản lý Đặt bàn
+                        <span class="r4-action-icon"><i class="fa-regular fa-calendar-check"></i></span> Quản lý đặt bàn
                         <span class="badge bg-warning text-dark rounded-pill ms-1 d-none" id="header-res-count-badge">0</span>
                     </button>
                     <button type="button" class="topbar-pill-btn btn-shift-style" onclick="openShiftModal()">
-                        <i class="bi bi-door-open"></i> Mở ca / Kết ca
+                        <span class="r4-action-icon"><i class="fa-solid fa-wallet"></i></span> Mở ca / Kết ca
                     </button>
                 </div>
             </div>
 
             <!-- SƠ ĐỒ BÀN & KHU VỰC (CÓ NÚT THU GỌN / MỞ RỘNG CHỦ ĐỘNG) -->
-            <div class="pos-card p-3 mb-3" id="table-section">
+            <div class="pos-card r3-floor-toolbar p-3 mb-3" id="table-section">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <div class="d-flex flex-wrap align-items-center gap-2">
                         <h6 class="fw-bold m-0 text-dark d-inline-flex align-items-center gap-1" style="font-size: 13px;">
@@ -662,17 +669,9 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
   </div>
 </div>
 
-<!-- MODAL CẤU HÌNH KHU VỰC & BÀN: ADMIN / MANAGER -->
-<div class="modal fade" id="floorPlanConfigModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered modal-lg"><div class="modal-content border-0 rounded-4 shadow-lg">
-    <div class="modal-header"><h5 class="modal-title fw-bold">Cấu hình sơ đồ khu vực & bàn</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-    <div class="modal-body"><div class="row g-3">
-      <div class="col-md-5"><div class="border rounded-3 p-3 h-100"><h6 class="fw-bold">Khu vực</h6><input type="hidden" id="fp-area-id"><input class="form-control mb-2" id="fp-area-name" placeholder="Tên khu vực"><div class="d-flex gap-2"><button class="btn btn-primary btn-sm" onclick="saveFloorArea()">Lưu khu vực</button><button class="btn btn-light btn-sm" onclick="resetFloorAreaForm()">Mới</button></div><div id="fp-area-list" class="mt-3 small"></div></div></div>
-      <div class="col-md-7"><div class="border rounded-3 p-3"><h6 class="fw-bold">Bàn / điểm bán</h6><input type="hidden" id="fp-table-id"><label class="small fw-semibold">Khu vực</label><select id="fp-table-area" class="form-select mb-2"></select><label class="small fw-semibold">Tên bàn</label><input class="form-control mb-2" id="fp-table-name" placeholder="VD: Bàn 01"><label class="small fw-semibold">Loại</label><select id="fp-table-type" class="form-select mb-2"><option value="dine_in">Tại chỗ</option><option value="takeaway">Mang về</option><option value="online">Đơn online</option></select><div class="d-flex gap-2"><button class="btn btn-primary btn-sm" onclick="saveFloorTable()">Lưu bàn</button><button class="btn btn-light btn-sm" onclick="resetFloorTableForm()">Mới</button></div><div id="fp-table-list" class="mt-3 small"></div></div></div>
-    </div><div id="fp-feedback" class="small mt-3" aria-live="polite"></div></div>
-    <div class="modal-footer"><button class="btn btn-light" data-bs-dismiss="modal">Đóng</button></div>
-  </div></div>
-</div>
+<?php if (in_array($userRole, ['admin', 'manager'], true)): ?>
+    <?php require __DIR__ . '/_floor_plan.php'; ?>
+<?php endif; ?>
 
 <!-- MODAL 3: GỘP BÀN & BILL -->
 <div class="modal fade" id="mergeTableModal" tabindex="-1" aria-hidden="true">
@@ -746,9 +745,9 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
   </div>
 </div>
 
-<<!-- MODAL QUẢN LÝ ĐẶT BÀN TRƯỚC HẸN KHÁCH (SAAS HIỆN ĐẠI + TAB 50/50 + KHÓA SỐ KHÁCH >= 1) -->
+<!-- MODAL Quản lý đặt bàn (SAAS HIỆN ĐẠI + TAB 50/50 + KHÓA SỐ KHÁCH >= 1) -->
 <div class="modal fade" id="reservationManagerModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered modal-xl">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-xl">
     <div class="modal-content saas-modal-content">
       <div class="saas-modal-header d-flex justify-content-between align-items-center">
         <div class="d-flex align-items-center gap-2">
@@ -756,7 +755,7 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                 <i class="bi bi-calendar2-check-fill fs-5"></i>
             </div>
             <div>
-                <h5 class="fw-bold m-0 text-dark" style="font-size: 16px;">QUẢN LÝ ĐẶT BÀN TRƯỚC HẸN KHÁCH</h5>
+                <h5 class="fw-bold m-0 text-dark" style="font-size: 16px;">Quản lý đặt bàn</h5>
                 <small class="text-muted">Hỗ trợ nhiều khung giờ trên cùng 1 bàn • Tự động giữ bàn trước 30–60 phút</small>
             </div>
         </div>
@@ -766,12 +765,12 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
         <ul class="nav nav-pills bg-white p-1 rounded-3 border mb-4 shadow-sm" style="display: grid !important; grid-template-columns: 1fr 1fr; gap: 6px; width: 100%;">
           <li class="nav-item" style="width: 100%; margin: 0;">
             <button class="nav-link active fw-bold rounded-3 w-100 d-flex align-items-center justify-content-center gap-2" style="width: 100% !important;" id="res-tab-list-btn" data-bs-toggle="tab" data-bs-target="#tab-res-list">
-                <i class="bi bi-list-ul"></i> DANH SÁCH LỊCH ĐẶT BÀN
+                <i class="bi bi-list-ul"></i> Danh sách lịch đặt bàn
             </button>
           </li>
           <li class="nav-item" style="width: 100%; margin: 0;">
             <button class="nav-link fw-bold rounded-3 w-100 d-flex align-items-center justify-content-center gap-2" style="width: 100% !important;" id="res-tab-form-btn" data-bs-toggle="tab" data-bs-target="#tab-res-form">
-                <i class="bi bi-plus-circle-fill"></i> TẠO LỊCH ĐẶT BÀN MỚI
+                <i class="bi bi-plus-circle-fill"></i> Tạo lịch đặt bàn
             </button>
           </li>
         </ul>
@@ -841,7 +840,7 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                     <i class="bi bi-shield-check text-success me-1"></i> Quy định: Đặt trước <strong>tối thiểu 2 tiếng</strong> và <strong>tối đa 24 tiếng</strong>. Mỗi SĐT chỉ giữ 1 lịch đặt hiệu lực, các khung giờ trên cùng 1 bàn cách nhau tối thiểu 90 phút.
                 </div>
                 <button class="btn btn-warning w-100 fw-bold py-2 rounded-3 text-dark shadow-sm" onclick="confirmReserveTable()">
-                    <i class="bi bi-calendar-plus me-1"></i> XÁC NHẬN TẠO LỊCH ĐẶT BÀN
+                    <i class="bi bi-calendar-plus me-1"></i> Xác nhận đặt bàn
                 </button>
             </div>
           </div>
@@ -856,7 +855,7 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
     <div class="modal-content saas-modal-content">
       <div class="saas-modal-header d-flex justify-content-between align-items-center">
         <h6 class="fw-bold m-0 d-inline-flex align-items-center gap-2">
-            <i class="bi bi-x-circle text-danger"></i> LÝ DO HỦY ĐẶT BÀN <span id="cancel-table-title-id" class="text-primary"></span>
+            <i class="bi bi-x-circle text-danger"></i> Lý do hủy đặt bàn <span id="cancel-table-title-id" class="text-primary"></span>
         </h6>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
@@ -877,7 +876,7 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
         </div>
       </div>
       <div class="modal-footer border-top-0 px-4 pb-4 pt-0">
-        <button class="btn btn-danger w-100 fw-bold py-2 rounded-3" onclick="confirmCancelReserve()">XÁC NHẬN HỦY ĐẶT BÀN</button>
+        <button class="btn btn-danger w-100 fw-bold py-2 rounded-3" onclick="confirmCancelReserve()"><?= $userRole === 'cashier' ? 'GỬI YÊU CẦU HỦY' : 'XÁC NHẬN HỦY ĐẶT BÀN' ?></button>
       </div>
     </div>
   </div>
@@ -1063,7 +1062,7 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
 
 <!-- MODAL QUẢN LÝ CA LÀM VIỆC & MỞ/KẾT CA -->
 <div class="modal fade" id="shiftModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered modal-lg">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg r4-shift-dialog">
     <div class="modal-content saas-modal-content">
       <div class="saas-modal-header d-flex justify-content-between align-items-center">
         <h6 class="fw-bold m-0 d-inline-flex align-items-center gap-2" id="shiftModalTitle">
@@ -1086,7 +1085,7 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                 </select>
             </div>
             <div class="mb-3">
-                <label class="fw-bold text-secondary mb-1" style="font-size: 12px;">TIỀN THỐI ĐẦU CA (INITIAL CASH)</label>
+                <label class="fw-bold text-secondary mb-1" style="font-size: 12px;">Tiền vốn lẻ đầu ca</label>
                 <input type="number" id="shift-initial-cash" class="form-control rounded-3 fw-bold text-success" placeholder="Nhập số tiền mặt đầu ca..." value="0">
             </div>
             <div class="mb-3">
@@ -1103,26 +1102,27 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
         </div>
 
         <div id="shift-close-summary-tabs" class="d-none">
-            <ul class="nav nav-tabs nav-fill mb-3">
+            <ul class="nav nav-pills nav-fill mb-3 r4-shift-tabs">
               <li class="nav-item">
                 <button class="nav-link active fw-bold" id="shift-tab-stats-btn" data-bs-toggle="tab" data-bs-target="#tab-shift-stats">
-                    <i class="bi bi-graph-up me-1"></i> BÁO CÁO DOANH THU CA
+                    <i class="bi bi-graph-up me-1"></i> Báo cáo doanh thu ca
                 </button>
               </li>
               <li class="nav-item">
                 <button class="nav-link fw-bold" id="shift-tab-print-btn" data-bs-toggle="tab" data-bs-target="#tab-shift-print">
-                    <i class="bi bi-printer me-1"></i> KIỂM KÊ KÉT & KẾT CA
+                    <i class="bi bi-printer me-1"></i> Kiểm kê & kết ca
                 </button>
               </li>
             </ul>
 
             <div class="tab-content">
               <div class="tab-pane fade show active" id="tab-shift-stats">
+                <div class="r4-shift-context" id="shift-context"></div>
                 <div class="row g-2 mb-3">
                     <div class="col-md-3">
                         <div class="shift-card">
                             <div class="shift-card-title">TỔNG DOANH THU CA</div>
-                            <div class="shift-card-value text-danger" id="stat-total-revenue">0 đ</div>
+                            <div class="shift-card-value text-success" id="stat-total-revenue">0 đ</div>
                         </div>
                     </div>
                     <div class="col-md-3">
@@ -1164,16 +1164,17 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                         </div>
                     </div>
                 </div>
+                <div class="r4-shift-breakdown"><h6 class="fw-bold mb-3">Doanh thu theo phương thức thanh toán</h6><div id="shift-payment-chart"></div></div>
               </div>
 
               <div class="tab-pane fade" id="tab-shift-print">
-                <div class="row g-3 mb-2">
+                <div class="row g-3 mb-3 r4-cash-grid">
                     <div class="col-md-6">
-                        <label class="fw-bold text-secondary mb-1" style="font-size: 12px;">TIỀN MẶT THỰC TẾ TRONG KÉT (*)</label>
-                        <input type="number" id="shift-ending-cash-actual" class="form-control form-control-lg rounded-3 fw-bold text-primary" placeholder="0" oninput="calculateShiftDifference()">
+                        <label class="fw-bold text-secondary mb-1" for="shift-ending-cash-actual">Tiền mặt thực đếm (*)</label>
+                        <input type="number" id="shift-ending-cash-actual" min="0" step="1" class="form-control form-control-lg rounded-3 fw-bold text-primary" placeholder="0" oninput="calculateShiftDifference()">
                     </div>
                     <div class="col-md-6">
-                        <label class="fw-bold text-secondary mb-1" style="font-size: 12px;">CHÊNH LỆCH KÉT (LỆCH TIỀN MẶT)</label>
+                        <label class="fw-bold text-secondary mb-1" style="font-size: 12px;">Chênh lệch tiền mặt</label>
                         <div class="form-control form-control-lg rounded-3 fw-bold bg-light" id="shift-cash-diff-display">0 đ</div>
                     </div>
                 </div>
@@ -1185,21 +1186,21 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                     <input type="text" id="shift-cash-diff-reason" class="form-control border-danger rounded-3" placeholder="Nhập rõ nguyên nhân thừa/thiếu tiền mặt..." oninput="calculateShiftDifference()">
                 </div>
 
-                <div class="row g-3 mb-3 p-2 bg-light rounded-3 border mx-0">
+                <div class="row g-3 mb-3 r4-cash-grid">
                     <div class="col-md-6">
-                        <label class="fw-bold text-secondary mb-1" style="font-size: 11.5px;">TIỀN GIỮ LẠI KÉT CHO CA SAU (VỐN LẺ)</label>
-                        <input type="number" id="shift-retained-cash-next" class="form-control rounded-3 fw-bold text-dark" placeholder="0" oninput="calculateShiftDifference()">
+                        <label class="fw-bold text-secondary mb-1" style="font-size: 11.5px;">Vốn lẻ giữ lại cho ca sau</label>
+                        <input type="number" id="shift-retained-cash-next" min="0" step="1" class="form-control rounded-3 fw-bold text-dark" placeholder="0" oninput="calculateShiftDifference()">
                     </div>
                     <div class="col-md-6">
-                        <label class="fw-bold text-secondary mb-1" style="font-size: 11.5px;">TIỀN MẶT THỰC NỘP VỀ QUẢN LÝ</label>
+                        <label class="fw-bold text-secondary mb-1" style="font-size: 11.5px;">Tiền mặt bàn giao quản lý</label>
                         <div class="form-control rounded-3 fw-bold bg-white text-success" id="shift-handover-cash-display">0 đ</div>
                     </div>
                 </div>
 
-                <div class="receipt-mockup text-start mb-3" id="shift-report-thermal-preview"></div>
-                <button class="btn btn-danger w-100 fw-bold py-2 rounded-3 d-inline-flex align-items-center justify-content-center gap-2" onclick="confirmCloseShift()">
-                    <i class="bi bi-lock-fill"></i> XÁC NHẬN KẾT CA & BÀN GIAO
-                </button>
+                <div class="r4-shift-report text-start mb-3" id="shift-report-thermal-preview"></div>
+                <div class="r4-close-shift-footer"><button id="r4-close-shift" class="btn btn-danger w-100 fw-bold py-2 rounded-3 d-inline-flex align-items-center justify-content-center gap-2" onclick="confirmCloseShift()">
+                    <i class="bi bi-lock-fill"></i> Xác nhận kết ca & bàn giao
+                </button></div>
               </div>
             </div>
         </div>
@@ -1230,11 +1231,15 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
 window.POS_CONFIG = {
     baseUrl: <?= json_encode($baseUrl) ?>,
     userRole: <?= json_encode($userRole) ?>,
+    staffCode: <?= json_encode($_SESSION['user']['staff_code']??'', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
     toppingCatId: <?= json_encode($toppingCatId) ?>,
     branchId: <?= (int)($activeBranchId ?? ($_SESSION['user']['branch_id'] ?? 1)) ?>
 };
 </script>
 <script src="<?= $baseUrl ?>/js/pos.js?v=<?= time() ?>"></script>
+<?php if (in_array($userRole, ['admin', 'manager'], true)): ?>
+<script src="<?= $baseUrl ?>/js/pos-floor-plan.js?v=20261229-10"></script>
+<?php endif; ?>
 
 <?php 
 $footerPath = __DIR__ . '/../inc/footer.php';

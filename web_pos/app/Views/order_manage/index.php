@@ -1,9 +1,9 @@
 <?php
 // app/Views/order_manage/index.php
 require_once __DIR__ . '/../layouts/header.php';
-$canAdmin = $isAdmin ?? true;
-$currentRole = $currentRole ?? 'admin';
-$assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/public');
+$currentRole = strtolower((string)($_SESSION['user']['role']??''));
+$canAdmin = in_array($currentRole,['admin','manager'],true);
+$assetBase = rtrim(BASE_URL, '/');
 ?>
 <link rel="stylesheet" href="<?= $assetBase ?>/css/order-manage.css?v=<?= time() ?>">
 
@@ -32,7 +32,7 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
                     <i class="fa-solid fa-file-excel me-1"></i> Xuất Báo Cáo
                 </button>
                 <?php endif; ?>
-                <a href="<?= BASE_URL ?>/pos" class="btn btn-dark fw-bold rounded-3 px-4 py-2 shadow-sm">
+                <a href="<?= BASE_URL ?>/pos" class="btn btn-primary app-header-action fw-bold rounded-3 px-4 py-2 shadow-sm">
                     <i class="fa-solid fa-cash-register me-1"></i> Mở Màn Hình POS
                 </a>
             </div>
@@ -90,10 +90,10 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
         </div>
 
         <!-- Điều hướng nghiệp vụ: nội dung chỉ tải khi mở tab -->
-        <ul class="nav nav-tabs om-workflow-tabs mb-3" id="omWorkflowTabs" role="tablist">
+        <ul class="nav nav-tabs om-workflow-tabs r3-workflow-tabs mb-3" id="omWorkflowTabs" role="tablist">
             <li class="nav-item" role="presentation"><button class="nav-link active" id="om-tab-orders" data-bs-toggle="tab" data-bs-target="#om-pane-orders" type="button" role="tab"><i class="fa-solid fa-receipt me-2"></i>Đơn hàng</button></li>
-            <li class="nav-item" role="presentation"><button class="nav-link" id="om-tab-cancel" data-bs-toggle="tab" data-bs-target="#om-pane-cancel" type="button" role="tab"><i class="fa-solid fa-clipboard-check me-2"></i>Hủy đơn</button></li>
-            <li class="nav-item" role="presentation"><button class="nav-link" id="om-tab-reservations" data-bs-toggle="tab" data-bs-target="#om-pane-reservations" type="button" role="tab"><i class="fa-solid fa-calendar-check me-2"></i>Đặt bàn</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="om-tab-cancel" data-bs-toggle="tab" data-bs-target="#om-pane-cancel" type="button" role="tab"><i class="fa-solid fa-clipboard-check me-2"></i>Yêu cầu hủy đơn <span class="r3-tab-count d-none" data-notice-count="active_orders"></span></button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="om-tab-reservations" data-bs-toggle="tab" data-bs-target="#om-pane-reservations" type="button" role="tab"><i class="fa-solid fa-calendar-check me-2"></i>Đặt bàn <span class="r3-tab-count d-none" data-notice-count="active_reservations"></span></button></li>
         </ul>
         <div class="tab-content" id="omWorkflowTabContent">
         <div class="tab-pane fade show active" id="om-pane-orders" role="tabpanel" aria-labelledby="om-tab-orders">
@@ -109,7 +109,7 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
                         <button type="button" class="om-date-pill" data-preset="yesterday">Hôm qua</button>
                         <button type="button" class="om-date-pill" data-preset="7days">7 ngày qua</button>
                         <button type="button" class="om-date-pill" data-preset="month">Tháng này</button>
-                        <button type="button" class="om-date-pill" data-preset="ALL">Tất cả thời gian</button>
+                        <button type="button" class="om-date-pill" data-preset="6months">6 tháng qua</button><button type="button" class="om-date-pill" data-preset="1year">1 năm qua</button><button type="button" class="om-date-pill" data-preset="ALL">Tất cả thời gian</button>
                     </div>
 
                     <div class="input-group input-group-sm" style="width: 300px;">
@@ -141,7 +141,7 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
                             <option value="ALL">Thanh toán: Tất cả hình thức</option>
                             <option value="cash">Tiền mặt</option>
                             <option value="banking">Chuyển khoản / QR Code</option>
-                            <option value="card_wallet">Thẻ / Ví điện tử</option>
+                            <option value="app">Ứng dụng giao hàng</option><option value="card">Thẻ (giao dịch lịch sử)</option>
                         </select>
                     </div>
                     <div class="col-6 col-md-5 d-flex align-items-center justify-content-md-end gap-2">
@@ -186,10 +186,10 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
         <div class="tab-pane fade" id="om-pane-cancel" role="tabpanel" aria-labelledby="om-tab-cancel">
 <div class="bg-white border rounded-4 shadow-sm overflow-hidden mb-4">
     <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div><h6 class="fw-bold mb-1"><i class="fa-solid fa-clipboard-check text-danger me-2"></i>Yêu Cầu & Lịch Sử Hủy Đơn</h6><small class="text-muted">Thu ngân gửi lý do; Admin/Manager duyệt hoặc từ chối. Các yêu cầu đã xử lý được lưu tại đây.</small></div>
+        <div><h6 class="fw-bold mb-1"><i class="fa-solid fa-clipboard-check text-danger me-2"></i>Yêu Cầu & Lịch Sử Hủy Đơn</h6><small class="text-muted">Nhân viên gửi lý do; Admin/Manager duyệt hoặc từ chối. Các yêu cầu đã xử lý được lưu tại đây.</small></div>
         <button class="btn btn-outline-primary btn-sm rounded-3 fw-bold" type="button" onclick="loadCancelRequests(); loadCancelledOrders();"><i class="fa-solid fa-rotate me-1"></i>Làm mới</button>
     </div>
-    <div class="p-3 pb-2"><div class="fw-bold small text-dark mb-2">Yêu cầu hủy từ Thu ngân</div>
+    <div class="p-3 pb-2"><div class="fw-bold small text-dark mb-2">Yêu cầu hủy từ nhân viên</div>
     <div class="table-responsive"><table class="table table-hover align-middle mb-0" style="font-size:13px">
         <thead class="table-light"><tr><th>Thời gian</th><th>Mã đơn</th><th>Người yêu cầu</th><th>Lý do</th><th class="text-center">Trạng thái</th><th class="text-end">Xử lý</th></tr></thead>
         <tbody id="om-cancel-requests-tbody"><tr><td colspan="6" class="text-center py-4 text-muted">Chưa tải yêu cầu hủy.</td></tr></tbody>
@@ -206,9 +206,11 @@ $assetBase = (strpos(BASE_URL, '/public') !== false) ? BASE_URL : (BASE_URL . '/
     <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
         <div><h6 class="fw-bold mb-1"><i class="fa-solid fa-calendar-check text-primary me-2"></i>Danh Sách Đặt Bàn</h6>
         <small class="text-muted">Theo dõi lịch đặt, check-in, hoàn tất và lịch đã hủy tại đây.</small></div>
-        <button class="btn btn-outline-primary btn-sm rounded-3 fw-bold" type="button" onclick="loadOrderReservations()"><i class="fa-solid fa-rotate me-1"></i>Làm mới</button>
+        <button class="btn btn-outline-primary btn-sm rounded-3 fw-bold" type="button" onclick="loadOrderReservations();loadReservationCancelRequests()"><i class="fa-solid fa-rotate me-1"></i>Làm mới</button>
     </div>
-    <div class="table-responsive"><table class="table table-hover align-middle mb-0" style="font-size:13px">
+    <div class="p-3 border-bottom"><div class="fw-bold small mb-2">Yêu cầu hủy đặt bàn</div><div class="table-responsive"><table class="table table-hover align-middle mb-0" style="font-size:13px"><thead class="table-light"><tr><th>Thời gian</th><th>Khách / Lịch hẹn</th><th>Người yêu cầu</th><th>Lý do</th><th>Trạng thái</th><th class="text-end">Xử lý</th></tr></thead><tbody id="om-reservation-cancel-requests"><tr><td colspan="6" class="text-center py-3 text-muted">Chưa tải yêu cầu.</td></tr></tbody></table></div></div>
+<div class="p-3 d-flex align-items-center gap-2"><label for="om-reservation-filter" class="small fw-semibold">Hiển thị</label><select id="om-reservation-filter" class="form-select form-select-sm w-auto" onchange="loadOrderReservations()"><option value="active">Lịch đang hoạt động / chờ duyệt</option><option value="history">Lịch sử đã xử lý</option><option value="all">Tất cả</option></select></div>
+<div class="table-responsive"><table class="table table-hover align-middle mb-0" style="font-size:13px">
         <thead class="table-light"><tr><th>Thời gian hẹn</th><th>Chi nhánh / Khu vực / Bàn</th><th>Khách hàng</th><th class="text-center">Số khách</th><th class="text-center">Trạng thái</th><th>Lý do hủy / Ghi chú</th></tr></thead>
         <tbody id="om-reservations-tbody"><tr><td colspan="6" class="text-center py-4 text-muted">Đang tải lịch đặt bàn...</td></tr></tbody>
     </table></div>

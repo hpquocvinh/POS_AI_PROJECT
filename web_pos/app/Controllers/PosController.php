@@ -1,18 +1,5 @@
 <?php
-// app/Controllers/PosController.php
-
-class PosController extends Controller {
-
-    public function index() {
-        $orderModel = $this->model('OrderModel');
-        $branchId = $this->getActiveBranchId();
-
-        $data = [
-            'areas'      => $orderModel->getAreasWithTables($branchId),
-            'categories' => $orderModel->getCategories(),
-            'products'   => $orderModel->getProducts($branchId)
-        ];
-
-        $this->view('pos/index', $data);
-    }
+require_once __DIR__ . '/OrderController.php';
+class PosController extends OrderController {
+    public function index() { parent::index(); }
 }

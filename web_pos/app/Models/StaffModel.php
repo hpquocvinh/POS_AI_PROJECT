@@ -71,7 +71,7 @@ class StaffModel {
             $params[':status'] = (int)$statusFilter;
         }
 
-        $sql = "SELECT u.id, u.staff_code, u.username, u.fullname, u.phone, u.role, u.branch_id, u.status, u.last_login, u.created_at,
+        $sql = "SELECT u.id, u.staff_code, u.username, u.fullname, u.phone, u.role, u.is_shift_lead, u.branch_id, u.status, u.last_login, u.created_at,
                     b.branch_name, b.branch_code,
                     (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id AND o.order_status = 'completed') AS total_orders,
                     (SELECT COALESCE(SUM(o.final_amount), 0) FROM orders o WHERE o.user_id = u.id AND o.order_status = 'completed') AS total_revenue,
@@ -90,49 +90,69 @@ class StaffModel {
      * Lấy chi tiết hồ sơ 1 nhân viên + lịch sử ca + nhật ký thao tác gần nhất
      */
     public function getStaffDetail($staffId, $branchId = 0) {
-        $sql = "SELECT u.*, b.branch_name, b.branch_code FROM users u LEFT JOIN branches b ON u.branch_id = b.id WHERE u.id = :id";
-        $params = [':id' => (int)$staffId];
-        if ((int)$branchId > 0) {
-            $sql .= " AND u.branch_id = :branch_id";
-            $params[':branch_id'] = (int)$branchId;
+        $staffId = (int)$staffId;
+        $branchId = (int)$branchId;
+        // Chỉ chọn các trường phục vụ hồ sơ; không lấy password hay dữ liệu audit thô.
+        $sql = "SELECT u.id, u.staff_code, u.username, u.fullname, u.role,
+                    u.is_shift_lead, u.branch_id, u.status, b.branch_name, b.branch_code
+                FROM users u LEFT JOIN branches b ON u.branch_id = b.id WHERE u.id = ?";
+        $params = [$staffId];
+        if ($branchId > 0) {
+            $sql .= " AND u.branch_id = ?";
+            $params[] = $branchId;
         }
         $stmt = $this->db->prepare($sql);
         $stmt->execute($params);
         $staff = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$staff) return null;
 
-        unset($staff['password']);
-
-        // Thống kê tổng quan
-        $statStmt = $this->db->prepare("SELECT
-                COUNT(CASE WHEN order_status = 'completed' THEN 1 END) AS completed_orders,
+        // Mỗi câu lệnh dùng tham số riêng, giới hạn chi nhánh ở chính truy vấn.
+        $orderSql = "SELECT COUNT(CASE WHEN order_status = 'completed' THEN 1 END) AS completed_orders,
                 COALESCE(SUM(CASE WHEN order_status = 'completed' THEN final_amount ELSE 0 END), 0) AS total_sales,
                 COUNT(CASE WHEN order_status IN ('cancelled','refunded') THEN 1 END) AS cancelled_orders
-            FROM orders WHERE user_id = :uid");
-        $statStmt->execute([':uid' => (int)$staffId]);
-        $staff['stats'] = $statStmt->fetch(PDO::FETCH_ASSOC);
+                FROM orders WHERE user_id = ?";
+        $orderParams = [$staffId];
+        if ($branchId > 0) {
+            $orderSql .= " AND branch_id = ?";
+            $orderParams[] = $branchId;
+        }
+        $statStmt = $this->db->prepare($orderSql);
+        $statStmt->execute($orderParams);
+        $staff['stats'] = $statStmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
-        // Lịch sử 10 ca gần nhất
-        $shiftStmt = $this->db->prepare("SELECT id, shift_name, start_time, end_time, initial_cash, ending_cash_actual, total_revenue, status, variance_note
-            FROM shifts
-            WHERE user_id = :uid OR cashier_id = :code OR cashier_id = :uname
-            ORDER BY id DESC LIMIT 10");
-        $shiftStmt->execute([
-            ':uid'   => (int)$staffId,
-            ':code'  => $staff['staff_code'] ?? '',
-            ':uname' => $staff['username']
-        ]);
+        // Ca đã có user_id phải theo đúng tài khoản; mã cũ chỉ dùng cho ca chưa gán user_id.
+        $shiftSql = "SELECT id, shift_name, start_time, end_time, total_revenue, status
+                FROM shifts WHERE (user_id = ?";
+        $shiftParams = [$staffId];
+        $legacyIds = array_values(array_unique(array_filter(
+            [(string)($staff['staff_code'] ?? ''), (string)($staff['username'] ?? '')],
+            static fn($value) => $value !== ''
+        )));
+        if ($legacyIds) {
+            $shiftSql .= " OR (user_id IS NULL AND cashier_id IN (" .
+                implode(',', array_fill(0, count($legacyIds), '?')) . "))";
+            $shiftParams = array_merge($shiftParams, $legacyIds);
+        }
+        $shiftSql .= ")";
+        if ($branchId > 0) {
+            $shiftSql .= " AND branch_id = ?";
+            $shiftParams[] = $branchId;
+        }
+        $shiftStmt = $this->db->prepare($shiftSql . " ORDER BY id DESC LIMIT 10");
+        $shiftStmt->execute($shiftParams);
         $staff['recent_shifts'] = $shiftStmt->fetchAll(PDO::FETCH_ASSOC);
 
-        // 20 thao tác gần nhất trong Audit Log
-        $logStmt = $this->db->prepare("SELECT a.*, b.branch_name
-            FROM audit_logs a
-            LEFT JOIN branches b ON a.branch_id = b.id
-            WHERE a.user_id = :uid
-            ORDER BY a.id DESC LIMIT 20");
-        $logStmt->execute([':uid' => (int)$staffId]);
+        $logSql = "SELECT a.id, a.summary, a.created_at, a.module, a.severity, a.target_code,
+                    b.branch_name FROM audit_logs a LEFT JOIN branches b ON a.branch_id = b.id
+                    WHERE a.user_id = ?";
+        $logParams = [$staffId];
+        if ($branchId > 0) {
+            $logSql .= " AND a.branch_id = ?";
+            $logParams[] = $branchId;
+        }
+        $logStmt = $this->db->prepare($logSql . " ORDER BY a.id DESC LIMIT 20");
+        $logStmt->execute($logParams);
         $staff['recent_logs'] = $logStmt->fetchAll(PDO::FETCH_ASSOC);
-
         return $staff;
     }
 
@@ -147,7 +167,19 @@ class StaffModel {
         $role     = in_array($data['role'] ?? '', ['admin', 'manager', 'cashier'], true) ? $data['role'] : 'cashier';
         $branchId = (int)($data['branch_id'] ?? 1);
         $status   = isset($data['status']) ? (int)$data['status'] : 1;
-        $password = trim($data['password'] ?? '');
+        $isShiftLead = ($role === 'cashier' && !empty($data['is_shift_lead'])) ? 1 : 0;
+        $password = (string)($data['password'] ?? '');
+        if ($password!=='' && (strlen($password)<8 || strlen($password)>72 || strpos($password,chr(0))!==false)) return ['success'=>false,'message'=>'Mật khẩu cần từ 8 đến 72 byte, không chứa ký tự rỗng.'];
+        if (!in_array($status,[0,1],true)) return ['success'=>false,'message'=>'Trạng thái tài khoản không hợp lệ.'];
+        $branch=$this->getBranchById($branchId);
+        if (!$branch || (int)$branch['status']!==1) return ['success'=>false,'message'=>'Vui lòng chọn chi nhánh đang hoạt động.'];
+        if ($id>0) {
+            $exists=$this->db->prepare('SELECT id, phone, status FROM users WHERE id=?');
+            $exists->execute([$id]);
+            $existing=$exists->fetch(PDO::FETCH_ASSOC);
+            if (!$existing) return ['success'=>false,'message'=>'Không tìm thấy tài khoản.'];
+            $status=(int)$existing['status'];
+        }
 
         if ($username === '' || $fullname === '') {
             return ['success' => false, 'message' => 'Tên đăng nhập và Họ tên không được để trống!'];
@@ -155,7 +187,9 @@ class StaffModel {
 
         // Chuẩn hóa +84 về đầu 0 và kiểm tra định dạng SĐT Việt Nam (10 chữ số, đầu 03/05/07/08/09)
         $phone = $phoneRaw;
-        if ($phone !== '') {
+        if ($id>0 && $phoneRaw===preg_replace('/[\s\.\-]+/','',(string)$existing['phone'])) {
+            $phone=$existing['phone'];
+        } elseif ($phone !== '') {
             if (strpos($phone, '+84') === 0) {
                 $phone = '0' . substr($phone, 3);
             } elseif (strpos($phone, '84') === 0 && strlen($phone) === 11) {
@@ -196,18 +230,18 @@ class StaffModel {
         if ($id > 0) {
             if ($password !== '') {
                 $hash = password_hash($password, PASSWORD_DEFAULT);
-                $sql = "UPDATE users SET username = :username, password = :password, fullname = :fullname, phone = :phone, role = :role, branch_id = :branch_id, status = :status WHERE id = :id";
+                $sql = "UPDATE users SET username = :username, password = :password, fullname = :fullname, phone = :phone, role = :role, is_shift_lead = :is_shift_lead, branch_id = :branch_id, status = :status WHERE id = :id";
                 $stmt = $this->db->prepare($sql);
                 $stmt->execute([
                     ':username' => $username, ':password' => $hash, ':fullname' => $fullname,
-                    ':phone' => $phone, ':role' => $role, ':branch_id' => $branchId, ':status' => $status, ':id' => $id
+                    ':phone' => $phone, ':role' => $role, ':is_shift_lead' => $isShiftLead, ':branch_id' => $branchId, ':status' => $status, ':id' => $id
                 ]);
             } else {
-                $sql = "UPDATE users SET username = :username, fullname = :fullname, phone = :phone, role = :role, branch_id = :branch_id, status = :status WHERE id = :id";
+                $sql = "UPDATE users SET username = :username, fullname = :fullname, phone = :phone, role = :role, is_shift_lead = :is_shift_lead, branch_id = :branch_id, status = :status WHERE id = :id";
                 $stmt = $this->db->prepare($sql);
                 $stmt->execute([
                     ':username' => $username, ':fullname' => $fullname,
-                    ':phone' => $phone, ':role' => $role, ':branch_id' => $branchId, ':status' => $status, ':id' => $id
+                    ':phone' => $phone, ':role' => $role, ':is_shift_lead' => $isShiftLead, ':branch_id' => $branchId, ':status' => $status, ':id' => $id
                 ]);
             }
             return ['success' => true, 'id' => $id, 'is_new' => false, 'message' => 'Đã cập nhật thông tin nhân viên!'];
@@ -216,12 +250,12 @@ class StaffModel {
                 return ['success' => false, 'message' => 'Mật khẩu tài khoản mới phải có ít nhất 8 ký tự!'];
             }
             $hash = password_hash($password, PASSWORD_DEFAULT);
-            $sql = "INSERT INTO users (username, password, fullname, phone, role, branch_id, status, created_at)
-                    VALUES (:username, :password, :fullname, :phone, :role, :branch_id, :status, NOW())";
+            $sql = "INSERT INTO users (username, password, fullname, phone, role, is_shift_lead, branch_id, status, created_at)
+                    VALUES (:username, :password, :fullname, :phone, :role, :is_shift_lead, :branch_id, :status, NOW())";
             $stmt = $this->db->prepare($sql);
             $stmt->execute([
                 ':username' => $username, ':password' => $hash, ':fullname' => $fullname,
-                ':phone' => $phone, ':role' => $role, ':branch_id' => $branchId, ':status' => $status
+                ':phone' => $phone, ':role' => $role, ':is_shift_lead' => $isShiftLead, ':branch_id' => $branchId, ':status' => $status
             ]);
             $newId = (int)$this->db->lastInsertId();
             $staffCode = 'NV' . str_pad($newId, 3, '0', STR_PAD_LEFT);
@@ -234,7 +268,7 @@ class StaffModel {
      * Bật/Tắt trạng thái hoạt động tài khoản nhân viên
      */
     public function staffBelongsToBranch($staffId, $branchId) {
-        $stmt = $this->db->prepare("SELECT COUNT(*) FROM users WHERE id = :id AND branch_id = :branch_id");
+        $stmt = $this->db->prepare("SELECT COUNT(*) FROM users WHERE id = :id AND branch_id = :branch_id AND role = 'cashier'");
         $stmt->execute([':id' => (int)$staffId, ':branch_id' => (int)$branchId]);
         return (int)$stmt->fetchColumn() > 0;
     }
@@ -243,7 +277,7 @@ class StaffModel {
         $sql = "SELECT id, username, fullname, status FROM users WHERE id = :id";
         $params = [':id' => (int)$staffId];
         if ((int)$branchId > 0) {
-            $sql .= " AND branch_id = :branch_id";
+            $sql .= " AND branch_id = :branch_id AND role = 'cashier'";
             $params[':branch_id'] = (int)$branchId;
         }
         $sql .= " LIMIT 1";
@@ -257,7 +291,7 @@ class StaffModel {
         $updateSql = "UPDATE users SET status = :st WHERE id = :id";
         $updateParams = [':st' => $newStatus, ':id' => (int)$staffId];
         if ((int)$branchId > 0) {
-            $updateSql .= " AND branch_id = :branch_id";
+            $updateSql .= " AND branch_id = :branch_id AND role = 'cashier'";
             $updateParams[':branch_id'] = (int)$branchId;
         }
         $this->db->prepare($updateSql)->execute($updateParams);

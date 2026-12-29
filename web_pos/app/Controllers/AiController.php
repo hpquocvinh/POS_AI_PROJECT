@@ -1,9 +1,28 @@
 <?php
 class AiController extends Controller {
+    public function index() {
+        $this->forecast();
+    }
+
+    public function forecast() {
+        $this->requireRole(['admin', 'manager'], false);
+        $this->view('ai/dashboard', [
+            'mode' => 'forecast',
+            'branchId' => $this->getActiveBranchId(),
+        ]);
+    }
+
+    public function trendsDashboard() {
+        $this->requireRole(['admin', 'manager'], false);
+        $this->view('ai/dashboard', [
+            'mode' => 'trends',
+            'branchId' => $this->getActiveBranchId(),
+        ]);
+    }
     private function proxy($path, $params = []) {
         $this->requireRole(['admin', 'manager'], true);
         if (AI_API_KEY === '') {
-            $this->jsonResponse(['success' => false, 'message' => 'Chưa cấu hình khóa kết nối dịch vụ AI.'], 503);
+            $this->jsonResponse(['success' => false, 'message' => 'Chức năng AI chưa được thiết lập. Vui lòng liên hệ quản trị viên.'], 503);
         }
 
         $role = $this->getCurrentRole();
@@ -15,14 +34,14 @@ class AiController extends Controller {
         $context = stream_context_create([
             'http' => [
                 'method' => 'GET',
-                'timeout' => 18,
+                'timeout' => 45,
                 'ignore_errors' => true,
                 'header' => "Accept: application/json\r\nX-API-Key: " . AI_API_KEY . "\r\n"
             ]
         ]);
         $body = @file_get_contents($url, false, $context);
         if ($body === false) {
-            $this->jsonResponse(['success' => false, 'message' => 'Không kết nối được dịch vụ AI. Kiểm tra Python service và cấu hình API.'], 503);
+            $this->jsonResponse(['success' => false, 'message' => 'Chưa thể kết nối chức năng AI. Vui lòng thử lại hoặc liên hệ quản trị viên.'], 503);
         }
         $payload = json_decode($body, true);
         if (!is_array($payload)) {
@@ -32,7 +51,17 @@ class AiController extends Controller {
         if (isset($http_response_header[0]) && preg_match('/\s([45][0-9]{2})\s/', $http_response_header[0], $match)) {
             $statusCode = (int)$match[1];
         }
-        $this->jsonResponse(['success' => $statusCode < 400, 'data' => $payload], $statusCode);
+        $sourceDatabase = null;
+        foreach ($http_response_header ?? [] as $headerLine) {
+            if (stripos($headerLine, 'X-SmartFNB-Database:') === 0) $sourceDatabase = trim(substr($headerLine, strlen('X-SmartFNB-Database:')));
+        }
+        if ($sourceDatabase === null || $sourceDatabase === '') {
+            $this->jsonResponse(['success'=>false,'message'=>'Chức năng AI cần được cập nhật. Vui lòng liên hệ quản trị viên.'], 503);
+        }
+        if ($sourceDatabase !== DB_NAME) {
+            $this->jsonResponse(['success' => false, 'message' => 'Dữ liệu phân tích chưa đồng bộ với hệ thống bán hàng. Vui lòng liên hệ quản trị viên.'], 409);
+        }
+        $this->jsonResponse(['success' => $statusCode < 400, 'data' => $payload, 'source_database' => $sourceDatabase, 'message' => $statusCode >= 400 ? 'Chưa thể hoàn thành phân tích. Vui lòng thử lại.' : null], $statusCode);
     }
 
     public function trends() {
@@ -44,10 +73,10 @@ class AiController extends Controller {
     }
 
     public function forecastRevenue() {
-        $this->proxy('forecast/revenue', ['horizon' => max(1, min(14, (int)($_GET['horizon'] ?? 7)))]);
+        $this->proxy('forecast/revenue', ['horizon' => max(1, min(30, (int)($_GET['horizon'] ?? 7))), 'history_days' => max(7, min(365, (int)($_GET['history_days'] ?? 90)))]);
     }
 
     public function forecastDemand() {
-        $this->proxy('forecast/demand', ['horizon' => max(1, min(14, (int)($_GET['horizon'] ?? 7)))]);
+        $this->proxy('forecast/demand', ['horizon' => max(1, min(30, (int)($_GET['horizon'] ?? 7))), 'history_days' => max(7, min(365, (int)($_GET['history_days'] ?? 90)))]);
     }
 }

@@ -11,7 +11,13 @@ if not exist .venv\Scripts\python.exe (
     if errorlevel 1 exit /b 1
 )
 call .venv\Scripts\activate.bat
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-if errorlevel 1 exit /b 1
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+python -c "import fastapi, uvicorn, pymysql" >nul 2>&1
+if errorlevel 1 (
+    python -m pip install -r requirements.txt
+    if errorlevel 1 exit /b 1
+)
+set "AI_PORT=8000"
+for /f "tokens=1,* delims==" %%A in ('findstr /B /I "AI_PORT=" .env') do set "AI_PORT=%%B"
+echo AI service: http://127.0.0.1:%AI_PORT%/health
+python -m uvicorn app.main:app --host 127.0.0.1 --port %AI_PORT%
+pause

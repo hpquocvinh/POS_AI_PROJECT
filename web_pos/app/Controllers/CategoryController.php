@@ -99,7 +99,7 @@ class CategoryController extends Controller {
     // Xử lý xóa danh mục
     public function delete() {
         $this->requireRole(['admin'], false);
-        $id = (int)($_GET['id'] ?? 0);
+        $id = (int)($_POST['id'] ?? 0);
         if ($id) {
             if ($this->categoryModel->hasRelatedItems($id)) {
                 $_SESSION['error'] = "Không thể xóa! Danh mục này đang chứa sản phẩm hoặc nguyên liệu.";

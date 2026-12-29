@@ -125,6 +125,9 @@ class OrderModel {
                 throw new RuntimeException('Không xác định được chi nhánh phát sinh đơn hàng.');
             }
 
+            // Kiểm tra tổng tiền và điểm trong cùng giao dịch, không chấp nhận số âm hay món ngoài chi nhánh.
+            $this->validateCheckout($data,$branchId,$customerId,$orderType,$totalAmount,$finalAmount,$discount,$vatPercent,$commissionRate,$pointsRedeemed,$paymentMethod);
+
             // Kiểm tra bàn và ca làm phải thuộc đúng chi nhánh trước khi ghi nhận giao dịch.
             if ($tableId) {
                 $stmtTable = $this->db->prepare("SELECT t.id FROM tables t INNER JOIN areas a ON a.id = t.area_id WHERE t.id = ? AND a.branch_id = ? FOR UPDATE");
@@ -199,7 +202,7 @@ class OrderModel {
                 foreach ($data['items'] as $item) {
                     $rawId       = $item['id'] ?? 0;
                     $itemName    = trim($item['name'] ?? 'Sản phẩm');
-                    $quantity    = max(1, (int)($item['qty'] ?? 1));
+                    $quantity    = (int)($item['qty'] ?? 1);
                     $unitPrice   = (float)($item['price'] ?? 0);
                     $subtotal    = $unitPrice * $quantity;
                     $itemNote    = trim($item['note'] ?? '');
@@ -226,6 +229,7 @@ class OrderModel {
                     }
 
                     // Nếu là quà tặng hoặc ID không khớp bảng products -> map sang ID hợp lệ để không dính lỗi khóa ngoại
+                    if ($validProductId <= 0 && !$isGift) throw new RuntimeException('Món không hợp lệ hoặc không còn kinh doanh.');
                     if ($validProductId <= 0) {
                         $cleanGiftName = trim(preg_replace('/^\[QUÀ TẶNG\]\s*/iu', '', $itemName));
                         $stmtFindByName->execute(['%' . $cleanGiftName . '%']);
@@ -283,10 +287,91 @@ class OrderModel {
             $this->db->commit();
             return ['success' => true, 'message' => 'Lưu đơn hàng thành công!', 'order_id' => $orderId, 'order_code' => $orderCode];
 
-        } catch (Exception $e) {
-            $this->db->rollBack();
-            return ['success' => false, 'message' => 'Lỗi hệ thống: ' . $e->getMessage()];
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            if ($e instanceof RuntimeException && !($e instanceof PDOException)) return ['success'=>false,'message'=>$e->getMessage()];
+            error_log('[Lưu đơn] '.$e->getMessage());
+            return ['success'=>false,'message'=>'Không thể lưu đơn hàng. Vui lòng kiểm tra lại danh sách đơn và thử lại.'];
         }
+    }
+
+    /** Đối soát dữ liệu đầu vào với thực đơn, cài đặt VAT và số dư hội viên.
+     *  Giá tùy chọn JSON được tính lại; cấu hình đời cũ kiểm tra ít nhất giá cơ bản.
+     *  Không dùng thông tin điều chỉnh tồn hoặc điểm từ client làm nguồn có thẩm quyền.
+     */
+    private function validateCheckout(array $data,int $branchId,?int $customerId,string $orderType,float $total,float $final,float $discount,float $vat,float $commission,int $redeemed,string $payment): void {
+        $online=in_array($orderType,['grab','shopee'],true);
+        $values=[$total,$final,$discount,$vat,$commission,(float)($data['customer_pay']??0),(float)($data['change_amount']??0)];
+        foreach ($values as $v) if (!is_finite($v) || $v<0) throw new RuntimeException('Số tiền thanh toán không hợp lệ.');
+        if ($redeemed<0 || !in_array($orderType,['dine_in','takeaway','grab','shopee'],true)) throw new RuntimeException('Thông tin đơn hàng không hợp lệ.');
+        if (($online && !in_array($commission,[0.,15.,20.,25.],true)) || (!$online && $commission!==0.)) throw new RuntimeException('Phí kênh bán không hợp lệ.');
+        $setting=$this->db->query("SELECT setting_value FROM system_settings WHERE setting_key='vat_percent' LIMIT 1")->fetchColumn();
+        $expectedVat=$setting===false?8.0:(float)$setting;
+        if (abs($vat-$expectedVat)>0.0001) throw new RuntimeException('Thuế đã thay đổi. Vui lòng tải lại đơn hàng.');
+        $customer=null;
+        if ($customerId) {
+            $st=$this->db->prepare("SELECT total_points,member_rank FROM customers WHERE id=? FOR UPDATE");
+            $st->execute([$customerId]);$customer=$st->fetch(PDO::FETCH_ASSOC);
+            if (!$customer || $redeemed>(int)$customer['total_points']) throw new RuntimeException('Khách hàng hoặc số điểm sử dụng không hợp lệ.');
+        } elseif ($redeemed>0) throw new RuntimeException('Cần chọn hội viên để sử dụng điểm.');
+        if ($online && $redeemed>0) throw new RuntimeException('Đơn ứng dụng không áp dụng điểm thưởng.');
+        $product=$this->db->prepare("SELECT p.price,p.modifiers_config,p.product_name,p.category_id FROM products p JOIN categories c ON c.id=p.category_id LEFT JOIN branch_product_status bps ON bps.product_id=p.id AND bps.branch_id=? WHERE p.id=? AND p.status=1 AND c.status=1 AND c.type='product' AND COALESCE(bps.is_available,1)=1 FOR UPDATE");
+        $sum=0.;$giftPoints=0;
+        $rankOrder=['Bronze'=>1,'Silver'=>2,'Gold'=>3,'Diamond'=>4,'VIP'=>5];
+        foreach ($data['items'] as $item) {
+            $qty=filter_var($item['qty']??null,FILTER_VALIDATE_INT);
+            $price=(float)($item['price']??-1);
+            if (!$qty || $qty<1 || $qty>10000 || !is_finite($price) || $price<0) throw new RuntimeException('Số lượng hoặc đơn giá không hợp lệ.');
+            $raw=(string)($item['id']??'');$name=(string)($item['name']??'');
+            $gift=!empty($item['is_gift']) || strpos($raw,'GIFT')===0 || strpos($name,'[QUÀ TẶNG]')===0;
+            if ($gift) {
+                if (!$customer || $online || !in_array($_SESSION['user']['role']??'',['admin','manager'],true) || $price!==0. || strpos($raw,'GIFT-')!==0) throw new RuntimeException('Quà đổi điểm chưa được xác nhận.');
+                $rewardName=trim(preg_replace('/^\[QUÀ TẶNG\]\s*/u','',$name));
+                $reward=$this->db->prepare("SELECT id,points_required,min_rank,stock FROM rewards WHERE reward_name=? AND status=1 FOR UPDATE");
+                $reward->execute([$rewardName]);$r=$reward->fetch(PDO::FETCH_ASSOC);
+                if (!$r || (int)$r['stock']<$qty || ($rankOrder[$customer['member_rank']]??1)<($rankOrder[$r['min_rank']]??1)) throw new RuntimeException('Quà đổi điểm không còn khả dụng.');
+                $giftPoints+=(int)$r['points_required']*$qty;
+                // Khóa và trừ số lượng quà cùng giao dịch đơn hàng.
+                $this->db->prepare("UPDATE rewards SET stock=stock-? WHERE id=?")->execute([$qty,$r['id']]);
+                continue;
+            }
+            if (!ctype_digit($raw) || (int)$raw<=0) throw new RuntimeException('Mã món không hợp lệ.');
+            $product->execute([$branchId,(int)$raw]);$row=$product->fetch(PDO::FETCH_ASSOC);
+            if (!$row) throw new RuntimeException('Món không sẵn sàng tại chi nhánh.');
+            $base=$online?round((float)$row['price']*1.1):(float)$row['price'];
+            $config=json_decode((string)($row['modifiers_config']??''),true);
+            if (is_array($config)) {
+                $groups=[];$counts=[];$seen=[];$extra=0.;
+                foreach ($config as $g) if (!empty($g['code'])) $groups[$g['code']]=$g;
+                foreach (($item['selected_modifiers']??[]) as $selection) {
+                    $code=(string)($selection['group_code']??'');$label=(string)($selection['label']??'');$key=$code."|".$label;
+                    $count=filter_var($selection['qty']??null,FILTER_VALIDATE_INT);
+                    if (!isset($groups[$code]) || isset($seen[$key]) || !$count || $count<1) throw new RuntimeException('Tùy chọn món không hợp lệ.');
+                    $g=$groups[$code];$matched=null;
+                    foreach (($g['options']??[]) as $opt) if (($opt['label']??null)===$label) {$matched=$opt;break;}
+                    $maxQty=($g['type']??'single')==='stepper'?(int)($matched['max_qty']??5):1;
+                    if (!$matched || $count>$maxQty) throw new RuntimeException('Số lượng tùy chọn món không hợp lệ.');
+                    $extra+=(float)($matched['extra_price']??0)*$count;
+                    $counts[$code]=($counts[$code]??0)+1;$seen[$key]=true;
+                }
+                foreach ($groups as $code=>$g) {
+                    $min=(int)($g['min_select']??(($g['type']??'single')==='single'?1:0));$max=(int)($g['max_select']??(($g['type']??'single')==='single'?1:5));$n=$counts[$code]??0;
+                    if ($n<$min || $n>$max) throw new RuntimeException('Vui lòng chọn đủ tùy chọn món.');
+                }
+                if (abs($price-($base+$extra))>1) throw new RuntimeException('Đơn giá đã thay đổi. Vui lòng chọn lại món.');
+            } elseif ($price+1<$base) throw new RuntimeException('Đơn giá thấp hơn giá thực đơn. Vui lòng chọn lại món.');
+            $sum+=$price*$qty;
+        }
+        if (abs($sum-$total)>1 || $giftPoints>$redeemed) throw new RuntimeException('Tổng tiền hoặc điểm của đơn không khớp.');
+        $loyalty=$this->db->query("SELECT * FROM loyalty_settings WHERE id=1 LIMIT 1")->fetch(PDO::FETCH_ASSOC)?:[];
+        $defaults=['bronze_discount'=>0,'silver_discount'=>0,'gold_discount'=>5,'diamond_discount'=>10,'vip_discount'=>15];
+        $rank=strtolower($customer['member_rank']??'Bronze').'_discount';
+        $bill=$sum*(1+$vat/100);
+        $pointDiscount=min($bill,max(0,$redeemed-$giftPoints)*max(1,(float)($loyalty['vnd_per_point_redeem']??100)));
+        $tier=$customer && !$online?round(max(0,$bill-$pointDiscount)*max(0,min(100,(float)($loyalty[$rank]??$defaults[$rank]??0)))/100):0.;
+        $expectedDiscount=$online?0.:$pointDiscount+$tier;
+        if (abs($discount-$expectedDiscount)>1 || abs($final-max(0,round($bill-$expectedDiscount)))>1) throw new RuntimeException('Tổng thanh toán chưa khớp chính sách. Vui lòng làm mới đơn.');
+        if ($payment==='cash' && (float)($data['customer_pay']??0)+1<$final) throw new RuntimeException('Tiền khách đưa chưa đủ.');
     }
 
     // 6. Cập nhật Hạng Thành Viên (Xét theo tổng chi tiêu lũy kế: 10.000đ = 1 điểm xét hạng)

@@ -1,6 +1,49 @@
+# Local credentials and machine-specific configuration
 web_pos/config/local.php
 ai_module/.env
+
+# Python runtime artifacts
+ai_module/.venv/
 __pycache__/
 *.py[cod]
-ai_module/.venv/
-/web_pos/config/local.php
+
+# Local logs and temporary exports
+*.log
+*.tmp
+
+# Dữ liệu và cấu hình cục bộ: không xoá các tệp này trên máy.
+.env
+.env.*
+!.env.example
+!ai_module/.env.example
+**/local.php
+**/local.*.php
+!**/local.example.php
+**/.venv/
+**/.pytest_cache/
+.coverage
+coverage.xml
+coverage-html/
+test-results/
+*.bak
+*.zip
+database/*.sql
+!database/schema.sql
+!database/MIGRATION_RESERVATION_CANCEL_REQUESTS.sql
+!database/migrations/
+!database/migrations/*.sql
+
+# Upload ảnh vận hành, không lưu ảnh mới của người dùng lên Git.
+web_pos/public/uploads/*
+!web_pos/public/uploads/.htaccess
+
+# Bản xuất database đặt ngoài thư mục database (giữ file trên máy).
+**/pos_ai_db*.sql
+**/DEMO_SALES_DATA*.sql
+**/REMOVE_DEMO_SALES_DATA*.sql
+**/.env.local
+
+# Báo cáo đối chiếu dữ liệu cục bộ và tệp xuất mô phỏng không thuộc repository.
+database/DB_MAIN_TEST_COMPARE.md
+database/UPGRADE_MAIN*.sql
+**/BO_SUNG_DU_LIEU_MO_PHONG*.sql

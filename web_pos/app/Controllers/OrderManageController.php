@@ -35,36 +35,83 @@ class OrderManageController extends Controller {
         exit;
     }
 
+    private function reservationAction($callback) {
+        try { $this->jsonResponse($callback()); }
+        catch (Throwable $e) {
+            $code=(int)$e->getCode();
+            if ($e instanceof RuntimeException && in_array($code,[403,404,409,422],true)) $this->jsonResponse(['success'=>false,'message'=>$e->getMessage()],$code);
+            error_log('[Reservation action] '.$e->getMessage());
+            $this->jsonResponse(['success'=>false,'message'=>'Không thể xử lý lịch đặt bàn. Vui lòng thử lại.'],500);
+        }
+    }
+
+    public function requestReservationCancel() {
+        $this->requireRole(['admin','manager','cashier']);
+        $input=json_decode(file_get_contents('php://input'),true) ?: [];
+        $this->reservationAction(function() use ($input) {
+            return $this->reservationModel->cancel((int)($input['reservation_id']??0),$this->getActiveBranchId(),$this->getCurrentRole(),trim((string)($input['reason']??'')),(int)($_SESSION['user']['id']??0),$_SESSION['user']['fullname']??$_SESSION['user']['username']??'Nhân viên',true);
+        });
+    }
+
+    public function getReservationCancelRequests() {
+        try {
+            $this->jsonResponse(['success' => true, 'requests' => $this->reservationModel->getReservationCancelRequests($this->getActiveBranchId())]);
+        } catch (Throwable $e) {
+            error_log('[Reservation get cancel requests] ' . $e->getMessage());
+            $this->jsonResponse(['success'=>false,'message'=>'Không thể tải yêu cầu hủy đặt bàn. Vui lòng kiểm tra nhật ký lỗi máy chủ.'], 500);
+        }
+    }
+
+    public function reviewReservationCancelRequest() {
+        $this->requireRole(['admin','manager']);
+        $input=json_decode(file_get_contents('php://input'),true) ?: [];
+        $this->reservationAction(function() use ($input) {
+            return $this->reservationModel->review((int)($input['request_id']??0),$this->getActiveBranchId(),(string)($input['decision']??''),trim((string)($input['review_reason']??'')),(int)($_SESSION['user']['id']??0),$_SESSION['user']['fullname']??$_SESSION['user']['username']??'Quản lý');
+        });
+    }
+
+    public function cancelReservationDirect() {
+        $this->requireRole(['admin','manager']);
+        $input=json_decode(file_get_contents('php://input'),true) ?: [];
+        $this->reservationAction(function() use ($input) {
+            return $this->reservationModel->cancel((int)($input['reservation_id']??0),$this->getActiveBranchId(),$this->getCurrentRole(),trim((string)($input['reason']??'')),(int)($_SESSION['user']['id']??0),$_SESSION['user']['fullname']??$_SESSION['user']['username']??'Quản lý');
+        });
+    }
+
     // API trả về danh sách đơn hàng, phân trang và 4 thẻ KPI theo bộ lọc
     public function getOrders() {
-        header('Content-Type: application/json');
-        $page   = max(1, (int)($_GET['page'] ?? 1));
-        $limit  = 15;
-        $offset = ($page - 1) * $limit;
+        header('Content-Type: application/json; charset=utf-8');
+        try {
+            $page   = max(1, (int)($_GET['page'] ?? 1));
+            $limit  = 15;
+            $offset = ($page - 1) * $limit;
 
-        $filters = [
-            'keyword'     => $_GET['keyword'] ?? '',
-            'date_preset' => $_GET['date_preset'] ?? 'today',
-            'date_from'   => $_GET['date_from'] ?? '',
-            'date_to'     => $_GET['date_to'] ?? '',
-            'channel'     => $_GET['channel'] ?? 'ALL',
-            'status'      => $_GET['status'] ?? 'ALL',
-            'payment'     => $_GET['payment'] ?? 'ALL',
-            'branch_id'   => $this->getActiveBranchId()
-        ];
+            $filters = [
+                'keyword'     => $_GET['keyword'] ?? '',
+                'date_preset' => $_GET['date_preset'] ?? 'today',
+                'date_from'   => $_GET['date_from'] ?? '',
+                'date_to'     => $_GET['date_to'] ?? '',
+                'channel'     => $_GET['channel'] ?? 'ALL',
+                'status'      => $_GET['status'] ?? 'ALL',
+                'payment'     => $_GET['payment'] ?? 'ALL',
+                'branch_id'   => $this->getActiveBranchId()
+            ];
 
-        $result     = $this->orderManageModel->getOrdersWithStats($filters, $limit, $offset);
-        $totalPages = max(1, (int)ceil($result['total_records'] / $limit));
+            $result = $this->orderManageModel->getOrdersWithStats($filters, $limit, $offset);
+            $totalPages = max(1, (int)ceil($result['total_records'] / $limit));
 
-        echo json_encode([
-            'success'       => true,
-            'orders'        => $result['orders'],
-            'kpi'           => $result['kpi'],
-            'current_page'  => $page,
-            'total_pages'   => $totalPages,
-            'total_records' => $result['total_records']
-        ]);
-        exit;
+            $this->jsonResponse([
+                'success'       => true,
+                'orders'        => $result['orders'],
+                'kpi'           => $result['kpi'],
+                'current_page'  => $page,
+                'total_pages'   => $totalPages,
+                'total_records' => $result['total_records']
+            ]);
+        } catch (Throwable $e) {
+            error_log('[OrderManage getOrders] ' . $e->getMessage());
+            $this->jsonResponse(['success' => false, 'message' => 'Không thể tải danh sách đơn hàng. Vui lòng kiểm tra nhật ký lỗi máy chủ.'], 500);
+        }
     }
 
     // API trả về thông tin chi tiết 1 hóa đơn cho Modal xem chi tiết & in bill
@@ -110,7 +157,13 @@ class OrderManageController extends Controller {
         }
 
         $actorName = $_SESSION['user']['fullname'] ?? ($_SESSION['user']['username'] ?? 'Quản trị viên');
-        $res = $this->orderManageModel->cancelAndRefundOrder($orderId, $reason, $actorName, $this->getActiveBranchId());
+        $branchId = $this->getActiveBranchId();
+        $res = $this->orderManageModel->cancelAndRefundOrder($orderId, $reason, $actorName, $branchId);
+        if (!empty($res['success'])) {
+            $reviewerId = (int)($_SESSION['user']['id'] ?? 0);
+            $this->orderManageModel->closePendingAfterDirectCancel($orderId, $reviewerId, $actorName);
+            AuditLogger::log('ORDER', 'CANCEL_DIRECT', 'Quản lý hủy/hoàn đơn #' . $orderId . ': ' . $reason, (string)$orderId, 'danger', ['order_id'=>$orderId,'reason'=>$reason], $branchId);
+        }
         echo json_encode($res);
         exit;
     }
@@ -127,24 +180,18 @@ class OrderManageController extends Controller {
         if ($orderId <= 0 || $reason === '') $this->jsonResponse(['success' => false, 'message' => 'Vui lòng nhập lý do hủy đơn.'], 422);
         $branchId = $this->getActiveBranchId();
         try {
-            $db = Database::getInstance();
-            $db->beginTransaction();
-            $q = $db->prepare("SELECT id, order_code, order_status, created_at FROM orders WHERE id = ? AND branch_id = ? LIMIT 1 FOR UPDATE");
-            $q->execute([$orderId, $branchId]);
-            $order = $q->fetch(PDO::FETCH_ASSOC);
-            if (!$order) { $db->rollBack(); $this->jsonResponse(['success' => false, 'message' => 'Không tìm thấy đơn trong chi nhánh được phân công.'], 404); }
-            if (!$order['created_at'] || strtotime($order['created_at']) < time() - 86400) { $db->rollBack(); $this->jsonResponse(['success' => false, 'message' => 'Đơn hàng đã quá 24 giờ, không thể yêu cầu hủy.'], 422); }
-            if (!in_array($order['order_status'], ['completed','serving','pending','preparing'], true)) { $db->rollBack(); $this->jsonResponse(['success' => false, 'message' => 'Trạng thái đơn không hỗ trợ yêu cầu hủy.'], 422); }
-            $pending = $db->prepare("SELECT id FROM order_cancel_requests WHERE order_id = ? AND status = 'pending' LIMIT 1");
-            $pending->execute([$orderId]);
-            if ($pending->fetchColumn()) { $db->rollBack(); $this->jsonResponse(['success' => false, 'message' => 'Đơn này đã có yêu cầu hủy đang chờ duyệt.'], 409); }
             $name = $_SESSION['user']['fullname'] ?? ($_SESSION['user']['username'] ?? 'Thu ngân');
-            $ins = $db->prepare("INSERT INTO order_cancel_requests (order_id, branch_id, requested_by, requested_by_name, reason) VALUES (?, ?, ?, ?, ?)");
-            $ins->execute([$orderId, $branchId, (int)($_SESSION['user']['id'] ?? 0), $name, $reason]);
-            $db->commit();
+            $order = $this->orderManageModel->createCancellationRequest(
+                $orderId, $branchId, (int)($_SESSION['user']['id'] ?? 0), $name, $reason
+            );
+            AuditLogger::log('ORDER', 'REQUEST_CANCEL', 'Gửi yêu cầu hủy đơn ' . $order['order_code'] . ': ' . $reason, $order['order_code'], 'warning', ['order_id'=>$orderId,'reason'=>$reason], $branchId);
             $this->jsonResponse(['success' => true, 'message' => 'Đã gửi yêu cầu hủy đơn, chờ Quản lý/Admin phê duyệt.']);
         } catch (Throwable $e) {
-            if (isset($db) && $db->inTransaction()) $db->rollBack();
+            $code = (int)$e->getCode();
+            if ($e instanceof RuntimeException && in_array($code, [404, 409, 422], true)) {
+                $this->jsonResponse(['success' => false, 'message' => $e->getMessage()], $code);
+            }
+            error_log('[Order cancel request] ' . $e->getMessage());
             $this->jsonResponse(['success' => false, 'message' => 'Không thể gửi yêu cầu hủy đơn. Hãy kiểm tra migration Vòng 3.'], 500);
         }
     }
@@ -156,20 +203,7 @@ class OrderManageController extends Controller {
             $this->jsonResponse(['success' => false, 'message' => 'Không có quyền truy cập.'], 403);
         }
         try {
-            $db = Database::getInstance();
-            $branchId = $this->getActiveBranchId();
-            $sql = "SELECT o.id, o.order_code, o.created_at, o.final_amount, o.cancel_reason,
-                           o.order_status, b.branch_name, u.fullname AS cashier_name
-                    FROM orders o
-                    LEFT JOIN branches b ON b.id = o.branch_id
-                    LEFT JOIN users u ON u.id = o.user_id
-                    WHERE o.order_status IN ('cancelled','refunded')";
-            $params = [];
-            if ($branchId > 0) { $sql .= " AND o.branch_id = ?"; $params[] = $branchId; }
-            $sql .= " ORDER BY o.created_at DESC LIMIT 300";
-            $st = $db->prepare($sql);
-            $st->execute($params);
-            $this->jsonResponse(['success' => true, 'orders' => $st->fetchAll(PDO::FETCH_ASSOC)]);
+            $this->jsonResponse(['success' => true, 'orders' => $this->orderManageModel->getCancelledOrders($this->getActiveBranchId())]);
         } catch (Throwable $e) {
             $this->jsonResponse(['success' => false, 'message' => 'Không thể tải lịch sử hóa đơn đã hủy.'], 500);
         }
@@ -179,16 +213,7 @@ class OrderManageController extends Controller {
     public function getCancelRequests() {
         if (!in_array($this->getCurrentRole(), ['admin','manager','cashier'], true)) $this->jsonResponse(['success'=>false,'message'=>'Không có quyền truy cập.'],403);
         try {
-            $db = Database::getInstance();
-            $branchId = $this->getActiveBranchId();
-            $sql = "SELECT cr.*, o.order_code, o.order_status, o.created_at AS order_created_at, u.fullname AS cashier_name
-                    FROM order_cancel_requests cr INNER JOIN orders o ON o.id = cr.order_id
-                    LEFT JOIN users u ON u.id = cr.requested_by WHERE 1=1";
-            $params = [];
-            if ($branchId > 0) { $sql .= " AND cr.branch_id = ?"; $params[] = $branchId; }
-            $sql .= " ORDER BY CASE WHEN cr.status='pending' THEN 0 ELSE 1 END, cr.requested_at DESC LIMIT 200";
-            $st = $db->prepare($sql); $st->execute($params);
-            $this->jsonResponse(['success'=>true,'requests'=>$st->fetchAll(PDO::FETCH_ASSOC)]);
+            $this->jsonResponse(['success' => true, 'requests' => $this->orderManageModel->getCancelRequests($this->getActiveBranchId())]);
         } catch (Throwable $e) {
             $this->jsonResponse(['success'=>false,'message'=>'Không thể tải yêu cầu hủy. Hãy kiểm tra migration Vòng 3.'],500);
         }
@@ -203,28 +228,31 @@ class OrderManageController extends Controller {
         $reviewReason = trim($input['review_reason'] ?? '');
         if ($requestId <= 0 || !in_array($decision, ['approved','rejected'], true)) $this->jsonResponse(['success'=>false,'message'=>'Thông tin duyệt yêu cầu không hợp lệ.'],422);
         try {
-            $db = Database::getInstance();
             $branchId = $this->getActiveBranchId();
-            $sql = "SELECT * FROM order_cancel_requests WHERE id = ?";
-            $params = [$requestId];
-            if ($branchId > 0) { $sql .= " AND branch_id = ?"; $params[] = $branchId; }
-            $sql .= " AND status = 'pending' LIMIT 1";
-            $st = $db->prepare($sql); $st->execute($params); $request = $st->fetch(PDO::FETCH_ASSOC);
+            $request = $this->orderManageModel->findPendingCancellation($requestId, $branchId);
             if (!$request) $this->jsonResponse(['success'=>false,'message'=>'Yêu cầu không tồn tại, đã được xử lý hoặc ngoài chi nhánh quản lý.'],404);
             $reviewer = $_SESSION['user']['fullname'] ?? ($_SESSION['user']['username'] ?? 'Quản lý');
+            $reviewerId = (int)($_SESSION['user']['id'] ?? 0);
             if ($decision === 'approved') {
-                $result = $this->orderManageModel->cancelAndRefundOrder((int)$request['order_id'], $request['reason'], $reviewer, $branchId);
-                if (empty($result['success'])) $this->jsonResponse($result,422);
+                // Việc đổi trạng thái yêu cầu được thực hiện trong cùng transaction hoàn đơn.
+                $result = $this->orderManageModel->cancelAndRefundOrder(
+                    (int)$request['order_id'], $request['reason'], $reviewer, $branchId,
+                    $requestId, $reviewerId, $reviewReason
+                );
+                if (empty($result['success'])) $this->jsonResponse($result, 422);
+            } else {
+                if (!$this->orderManageModel->rejectPendingCancellation($requestId, $reviewerId, $reviewer, $reviewReason)) {
+                    $this->jsonResponse(['success'=>false,'message'=>'Yêu cầu đã được xử lý bởi người khác.'],409);
+                }
             }
-            $upd = $db->prepare("UPDATE order_cancel_requests SET status = ?, reviewed_by = ?, reviewed_by_name = ?, review_reason = ?, reviewed_at = NOW() WHERE id = ? AND status = 'pending'");
-            $upd->execute([$decision, (int)($_SESSION['user']['id'] ?? 0), $reviewer, $reviewReason, $requestId]);
+            AuditLogger::log('ORDER', $decision === 'approved' ? 'APPROVE_CANCEL' : 'REJECT_CANCEL', ($decision === 'approved' ? 'Duyệt hủy' : 'Từ chối hủy') . ' đơn #' . (int)$request['order_id'], (string)$request['order_id'], $decision === 'approved' ? 'danger' : 'normal', ['request_id'=>$requestId,'request_reason'=>$request['reason'],'review_reason'=>$reviewReason], (int)$request['branch_id']);
             $this->jsonResponse(['success'=>true,'message'=>$decision === 'approved' ? 'Đã duyệt và hủy/hoàn tiền đơn hàng.' : 'Đã từ chối yêu cầu hủy đơn.']);
         } catch (Throwable $e) {
             $this->jsonResponse(['success'=>false,'message'=>'Không thể xử lý yêu cầu hủy đơn.'],500);
         }
     }
 
-    // Xuất danh sách hóa đơn ra file CSV mở trực tiếp bằng Excel
+    // Xuất danh sách hóa đơn theo bộ lọc dưới dạng Excel (.xlsx).
     public function exportExcel() {
         $filters = [
             'keyword'     => $_GET['keyword'] ?? '',
@@ -238,35 +266,29 @@ class OrderManageController extends Controller {
         ];
 
         $orders = $this->orderManageModel->getOrdersForExport($filters);
-        $filename = 'Bao_Cao_Don_Hang_' . date('Ymd_His') . '.csv';
-
-        header('Content-Type: text/csv; charset=utf-8');
-        header('Content-Disposition: attachment; filename="' . $filename . '"');
-
-        $output = fopen('php://output', 'w');
-        fprintf($output, chr(0xEF) . chr(0xBB) . chr(0xBF)); // BOM UTF-8 hiển thị chuẩn tiếng Việt trong Excel
-
-        fputcsv($output, ['Mã Hóa Đơn', 'Thời Gian Tạo', 'Kênh Bán Hàng', 'Khách Hàng', 'SĐT', 'Thu Ngân', 'Tổng Tiền Hàng', 'Giảm Giá', 'Thực Thu (Net)', 'Thanh Toán', 'Trạng Thái']);
+        require_once APP_PATH.'/Helpers/ReportExport.php';
+        $headers=['Mã Hóa Đơn', 'Thời Gian Tạo', 'Kênh Bán Hàng', 'Khách Hàng', 'SĐT', 'Thu Ngân', 'Tổng Tiền Hàng', 'Giảm Giá', 'Thực Thu (Net)', 'Thanh Toán', 'Trạng Thái'];
+        $records=[];
 
         $channelNames = ['dine_in' => 'Tại chỗ', 'takeaway' => 'Mang về', 'grab' => 'GrabFood', 'shopee' => 'ShopeeFood'];
-        $statusNames  = ['completed' => 'Hoàn thành', 'serving' => 'Đang phục vụ', 'pending' => 'Đang phục vụ', 'cancelled' => 'Đã hủy'];
+        $statusNames  = ['completed' => 'Hoàn thành', 'serving' => 'Đang phục vụ', 'pending' => 'Đang phục vụ', 'cancelled' => 'Đã hủy', 'refunded'=>'Đã hoàn tiền'];
 
         foreach ($orders as $o) {
-            fputcsv($output, [
+            $records[]=[
                 $o['order_code'],
                 date('d/m/Y H:i:s', strtotime($o['created_at'])),
                 $channelNames[$o['order_type']] ?? $o['order_type'],
                 $o['customer_name'] ?: 'Khách vãng lai',
                 $o['customer_phone'] ?: '',
-                $o['cashier_name'] ?: ($o['cashier_code'] ?: 'NV01'),
+                $o['cashier_name'] ?: ($o['cashier_code'] ?: '—'),
                 $o['total_amount'],
                 $o['discount'],
                 $o['net_amount'],
-                strtoupper($o['payment_method']),
+                (['cash'=>'Tiền mặt','banking'=>'Chuyển khoản / QR','transfer'=>'Chuyển khoản / QR','card'=>'Thẻ','app'=>'Ứng dụng giao hàng'][strtolower((string)$o['payment_method'])]??$o['payment_method']),
                 $statusNames[$o['order_status']] ?? $o['order_status']
-            ]);
+            ];
         }
-        fclose($output);
+                ReportExport::send('Bao_Cao_Don_Hang','Báo cáo đơn hàng · '.($filters['branch_id']>0?'Chi nhánh #'.$filters['branch_id']:'Toàn chuỗi'),$headers,$records,[6,7,8]);
         exit;
     }
 }

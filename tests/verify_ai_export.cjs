@@ -1,0 +1,12 @@
+const assert=require('assert'), fs=require('fs');
+const exp=require('../web_pos/public/js/ai-export.js');
+const revenue={status:'ok',method_label:'Chu kỳ tuần',predictions:Array.from({length:14},(_,i)=>({date:'2027-01-'+String(i+1).padStart(2,'0'),predicted:100+i,lower:90+i,upper:110+i}))};
+const c={mode:'forecast',branchId:1,branchLabel:'CN Bình Thạnh',history:90,horizon:14,at:new Date('2026-12-29T00:00:00Z'),status:'Hoàn tất'};
+const tabs=exp.tables({revenue},c);
+const extended={...revenue,predictions:Array.from({length:30},(_,i)=>({date:'2027-01-'+String(i+1).padStart(2,'0'),predicted:100+i}))};
+const extendedTabs=exp.tables({revenue:extended},{...c,horizon:30});
+assert.equal(extendedTabs.find(x=>x.name==='Doanh thu từng ngày').rows.length,30);
+assert.equal(tabs.find(x=>x.name==='Doanh thu từng ngày').rows.length,14);
+assert.equal(tabs[0].rows.find(x=>x[0]==='Doanh thu dự kiến (đ)')[1],1491);
+assert.equal(typeof tabs[1].rows[0][1],'number');
+(async()=>{const blob=exp.workbook(tabs);const b=Buffer.from(await blob.arrayBuffer());assert.equal(b.readUInt32LE(0),0x04034b50);if(process.env.AI_EXPORT_FIXTURE)fs.writeFileSync(process.env.AI_EXPORT_FIXTURE,b);console.log('PASS: Excel export uses all 14/30 dates and numeric values');})().catch(e=>{console.error(e);process.exit(1)});

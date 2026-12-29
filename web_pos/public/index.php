@@ -1,13 +1,48 @@
 <?php
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: SAMEORIGIN');
+header('Referrer-Policy: strict-origin-when-cross-origin');
 ini_set('session.use_strict_mode', '1');
 ini_set('session.cookie_httponly', '1');
 ini_set('session.cookie_samesite', 'Lax');
-$httpsEnabled = (!empty($_SERVER['HTTPS']) && strtolower($_SERVER['HTTPS']) !== 'off');
-$scriptDirectory = dirname($_SERVER['SCRIPT_NAME'] ?? '/');
-$cookiePath = preg_replace('#/web_pos/public$#', '', $scriptDirectory);
-if (!$cookiePath || $cookiePath === '.') {
+$httpsEnabled = (
+    !empty($_SERVER['HTTPS']) &&
+    strtolower((string) $_SERVER['HTTPS']) !== 'off'
+);
+
+$scriptName = str_replace(
+    '\\',
+    '/',
+    (string) ($_SERVER['SCRIPT_NAME'] ?? '/')
+);
+
+$scriptDirectory = dirname($scriptName);
+
+$cookiePath = preg_replace(
+    '#/web_pos/public$#i',
+    '',
+    $scriptDirectory
+);
+
+$cookiePath = str_replace('\\', '/', (string) $cookiePath);
+
+if (
+    $cookiePath === '' ||
+    $cookiePath === '.' ||
+    $cookiePath === '/' ||
+    $cookiePath === '\\'
+) {
     $cookiePath = '/';
 }
+
+$cookiePath = '/' . trim($cookiePath, '/');
+
+if ($cookiePath === '') {
+    $cookiePath = '/';
+}
+
 session_set_cookie_params([
     'lifetime' => 0,
     'path' => $cookiePath,
@@ -15,6 +50,7 @@ session_set_cookie_params([
     'httponly' => true,
     'samesite' => 'Lax'
 ]);
+
 session_start();
 
 define('APP_PATH', dirname(__DIR__) . '/app');

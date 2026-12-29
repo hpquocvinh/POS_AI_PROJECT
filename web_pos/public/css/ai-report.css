@@ -1,0 +1,32 @@
+/* Định dạng bản in của báo cáo phân tích. */
+@media print { .sidebar,.navbar,.btn,.form-select,label { display:none !important; } body { background:#fff !important; } .card-custom { break-inside:avoid; box-shadow:none !important; border:1px solid #ddd !important; } }
+
+/* Trang chuyên sâu: cơ hội kinh doanh, ma trận thực đơn, kế hoạch ưu tiên nhập kho. */
+.r4-offers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;align-items:stretch}
+.r4-offers>.r3-ai-notice,.r4-offers>.r4-details{grid-column:1/-1}
+.r4-offers .r4-combo-card{margin:0;display:flex;flex-direction:column;align-items:stretch}
+.r4-offers .r4-combo-card .btn{margin-top:auto!important;align-self:flex-start}
+.r4-menu-matrix{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.r4-quadrant{border-radius:12px;padding:14px;border:1px solid #e2e8f0;background:#f8fafc;min-height:140px}
+.r4-quadrant.star{background:#ecfdf5;border-color:#bbf7d0}
+.r4-quadrant.plow_horse{background:#eff6ff;border-color:#bfdbfe}
+.r4-quadrant.puzzle{background:#fffbeb;border-color:#fde68a}
+.r4-quadrant.dog{background:#fef2f2;border-color:#fecaca}
+.r4-quadrant h6{font-size:14px;font-weight:700}
+.r4-quadrant ul{list-style:none;padding:0;margin:8px 0;max-height:160px;overflow:auto}
+.r4-quadrant li{padding:4px 0;border-bottom:1px solid #64748b22;font-size:12px}
+.r4-stock-priority{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px;margin:16px 0}
+.r4-stock-priority article{border:1px solid #e2e8f0;background:#f8fafc;border-radius:12px;padding:14px}
+.r4-stock-priority article strong{font-size:18px;color:#b91c1c;display:block}
+.r4-details{border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin-top:12px}
+.r4-details>summary{font-weight:650;color:#4338ca;cursor:pointer}
+.r4-details[open]>summary{margin-bottom:10px}
+@media(max-width:550px){.r4-menu-matrix{grid-template-columns:1fr}}
+
+.forecast-days{border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}
+.forecast-day,.forecast-day-head{display:grid;grid-template-columns:.85fr 1fr 1.6fr;gap:8px;padding:10px 12px;align-items:center;border-bottom:1px solid #edf2f7;line-height:1.5}
+.forecast-day-head{background:#f1f5f9;color:#475569;font-weight:650}
+.forecast-day strong,.forecast-day small,.forecast-day-head span:not(:first-child){text-align:right}
+.forecast-day small{color:#64748b;font-size:11px}
+.forecast-day:last-child{border-bottom:0}
+@media(max-width:550px){.forecast-day,.forecast-day-head{grid-template-columns:.8fr 1fr 1.2fr;padding:8px 5px;gap:5px;font-size:11px}}
