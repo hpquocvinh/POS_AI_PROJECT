@@ -7,4 +7,8 @@ for(const name of fs.readdirSync(tests).filter(f=>/^verify_.*\.cjs$/.test(f)).so
     fs.writeFileSync(path.join(out,name+'.txt'),(r.stdout||'')+(r.stderr||''));
     console.log(name,r.stdout,r.stderr);failed ||= r.status!==0;
 }
+if(process.env.POS_RUN_WEB_FIXTURE==='1'){
+    const r=spawnSync('python',[path.join(__dirname,'run_web.py')],{cwd:root,stdio:'inherit'});
+    failed ||= r.status!==0;
+}
 process.exitCode=failed?1:0;

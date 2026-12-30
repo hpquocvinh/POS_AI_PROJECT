@@ -1,0 +1,10 @@
+{
+  "name": "smart-fnb-pos-browser-fixtures",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "playwright": "1.49.1",
+    "bootstrap": "5.3.2",
+    "apexcharts": "3.45.1"
+  }
+}
