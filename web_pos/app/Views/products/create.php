@@ -114,7 +114,7 @@
                             </div>
                         </div>
                         <div id="stockQuantityWrapper" class="<?= $isManageStock ? '' : 'd-none' ?>">
-                            <input type="number" step="1" min="0" max="1000000" name="stock_quantity" class="form-control fw-bold" value="<?= $branchStockVal ?>">
+                            <input type="number" step="1" min="0" max="1000000" name="stock_quantity" class="form-control fw-bold" value="<?= (int)($branchStockVal ?? 0) ?>">
                         </div>
                         <div id="recipeStockHint" class="form-control bg-light text-muted small <?= $isManageStock ? 'd-none' : '' ?>">
                             <i class="fa-solid fa-flask text-info me-1"></i> Tự động trừ nguyên liệu khi bán

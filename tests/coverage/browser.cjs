@@ -20,6 +20,11 @@ async function session(browser) {
     // Dùng đúng version thư viện giao diện mà app khai báo, lấy từ npm trong CI.
     await context.route('**/*',async route=>{
         const url = new URL(route.request().url());
+        // Ảnh không nằm trong phạm vi coverage. Trả PNG hợp lệ cho tài nguyên ảnh
+        // để không kích hoạt vòng lặp onerror khi CDN hoặc uploads không có trong CI.
+        if(route.request().resourceType()==='image') {
+            return route.fulfill({status:200,contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDioAAAAASUVORK5CYII=','base64')});
+        }
         if (url.origin===BASE) return route.continue();
         const file = url.pathname.split('/').pop();
         const assets = {
@@ -41,7 +46,7 @@ async function session(browser) {
     return {context,page,csrf:''};
 }
 async function go(s,route,selector) {
-    const r=await s.page.goto(BASE+route,{waitUntil:'load',timeout:60000});
+    const r=await s.page.goto(BASE+route,{waitUntil:'domcontentloaded',timeout:60000});
     assert.equal(r.status(),200,route);
     assert.notEqual(new URL(s.page.url()).pathname,'/auth/login','Session unexpectedly lost');
     if(selector) await expect(s.page.locator(selector).first()).toBeVisible({timeout:20000});
@@ -49,11 +54,11 @@ async function go(s,route,selector) {
     assert.ok(s.csrf);
 }
 async function login(s,user,landing) {
-    await s.page.goto(BASE+'/auth/login',{waitUntil:'load'});
+    await s.page.goto(BASE+'/auth/login',{waitUntil:'domcontentloaded'});
     await s.page.locator('[name=username]').fill(user);
     await s.page.locator('[name=password]').fill(PASS);
-    await Promise.all([s.page.waitForURL('**'+landing,{timeout:60000}),s.page.locator('form button[type=submit]').click()]);
-    await s.page.waitForLoadState('load');
+    await Promise.all([s.page.waitForURL('**'+landing,{waitUntil:'domcontentloaded',timeout:30000}),s.page.locator('form button[type=submit]').click()]);
+    await s.page.waitForLoadState('domcontentloaded');
     s.csrf=await s.page.locator('meta[name="csrf-token"]').getAttribute('content');
     assert.ok(s.csrf);
 }
@@ -99,7 +104,7 @@ async function capture(s) {
             await p.goto(BASE+'/auth/login');
             await p.locator('[name=username]').fill('ci_admin');
             await p.locator('[name=password]').fill('invalid-fixture-value');
-            await Promise.all([p.waitForNavigation({waitUntil:'load'}),p.locator('form button[type=submit]').click()]);
+            await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),p.locator('form button[type=submit]').click()]);
             await expect(p.locator('body')).toContainText('không chính xác');
         });
         await scenario('HTTP02 Admin login / Dashboard analytics',async()=>{
@@ -240,6 +245,7 @@ async function capture(s) {
         await scenario('UI12 POS search, channels and table selection',async()=>{
             await go(cashier,'/pos','#table-btn-90');
             const c=cashier.page;
+            await expect.poll(()=>c.evaluate(()=>isShiftOpened),{timeout:15000}).toBe(true);
             await c.locator('#table-btn-90').click();
             await expect(c.locator('#selected-table-name')).toContainText('CI TABLE');
             await c.locator('#search-product').fill('Test drink');
@@ -249,6 +255,70 @@ async function capture(s) {
             await c.locator('#tab-takeaway').click(); await expect(c.locator('#takeaway-section')).toBeVisible();
             await c.locator('#tab-online').click(); await expect(c.locator('#order-type-badge')).not.toHaveText('TẠI CHỖ');
             await c.locator('#tab-dine-in').click(); await expect(c.locator('#table-section')).toBeVisible();
+        });
+        await scenario('UI20 POS cart quantities / payment preview',async()=>{
+            await go(cashier,'/pos','#table-btn-90');
+            const c=cashier.page;
+            await expect.poll(()=>c.evaluate(()=>isShiftOpened),{timeout:15000}).toBe(true);
+            await c.locator('#table-btn-90').click();
+            await c.locator('[data-product-id="1"]').first().click();
+            if(await c.locator('#productOptionModal').isVisible()){
+                await c.locator('#productOptionModal [onclick="confirmAddToCart()"]').click();
+                await expect(c.locator('#productOptionModal')).toBeHidden();
+            }
+            await expect(c.locator('#cart-items')).toContainText('Test direct');
+            await expect.poll(()=>c.evaluate(()=>cart.reduce((n,x)=>n+x.qty,0))).toBe(1);
+            await c.locator('#cart-items button[onclick="changeQty(0, 1)"]').click();
+            await expect.poll(()=>c.evaluate(()=>cart[0].qty)).toBe(2);
+            await c.locator('#cart-items button[onclick="changeQty(0, -1)"]').click();
+            await expect.poll(()=>c.evaluate(()=>cart[0].qty)).toBe(1);
+            await c.locator('#btn-pay-direct').click();
+            await expect(c.locator('#checkoutModal')).toBeVisible();
+            await expect(c.locator('#modal-pay-amount')).toContainText(/32[, .]400/);
+            await c.locator('#cash-given').fill('10000');
+            await expect(c.locator('#inline-payment-error')).toBeVisible();
+            await c.locator('#cash-given').fill('50000');
+            await expect(c.locator('#inline-payment-error')).toBeHidden();
+            await expect(c.locator('#cash-change')).toContainText(/17[, .]600/);
+            await closeModal(cashier,'#checkoutModal');
+            await c.locator('#cart-items button[onclick="removeItem(0)"]').click();
+            await expect(c.locator('#cart-items')).not.toContainText('Test direct');
+            await expect(c.locator('#grand-total')).toHaveText('0 đ');
+        });
+        await scenario('HTTP21 Floor plan CRUD and branch boundary',async()=>{
+            await post(admin,'/order/saveArea',{area_name:'CI COVERAGE AREA'});
+            const areas=(await api(admin,'/order/getFloorPlan')).areas;
+            const area=areas.find(x=>x.area_name==='CI COVERAGE AREA');
+            assert.ok(area);
+            const id=Number(area.id);
+            await post(admin,'/order/saveTable',{area_id:id,table_name:'CI COVERAGE TABLE',table_type:'dine_in'});
+            const t=(await api(admin,'/order/getFloorPlan')).tables.find(x=>x.table_name==='CI COVERAGE TABLE');
+            assert.ok(t);
+            await post(admin,'/order/saveTable',{area_id:id,table_name:'CI COVERAGE TABLE',table_type:'dine_in'},422,false);
+            await post(manager,'/order/saveTable',{area_id:id,table_name:'CI FORBIDDEN',table_type:'dine_in'},403,false);
+            await post(cashier,'/order/saveArea',{area_name:'CI FORBIDDEN'},403,false);
+            await post(admin,'/order/deleteTable',{id:Number(t.id)});
+            await post(admin,'/order/deleteArea',{id});
+            assert.ok(!(await api(admin,'/order/getFloorPlan')).areas.some(x=>Number(x.id)===id));
+        });
+        await scenario('UI22 Manager floor plan configuration',async()=>{
+            await go(admin,'/pos','#table-btn-90');
+            await p.locator('[onclick="openFloorPlanConfig()"]').click();
+            await expect(p.locator('#floorPlanConfigModal')).toBeVisible();
+            await expect(p.locator('#floorPlanConfigModal')).toContainText('CI TABLE');
+            await closeModal(admin,'#floorPlanConfigModal');
+        });
+        await scenario('HTTP23 Reward create, validation, update and delete',async()=>{
+            const payload={reward_name:'CI Extra Reward',points_required:10,min_rank:'Bronze',stock:4};
+            await post(admin,'/customer/saveReward',{...payload,points_required:0},200,false);
+            await post(cashier,'/customer/saveReward',payload,403,false);
+            await post(admin,'/customer/saveReward',payload);
+            const reward=(await api(admin,'/customer/getRewards')).rewards.find(x=>x.reward_name===payload.reward_name);
+            assert.ok(reward);
+            await post(admin,'/customer/saveReward',{...payload,id:Number(reward.id),points_required:15});
+            assert.equal(Number((await api(admin,'/customer/getRewards')).rewards.find(x=>x.id===reward.id).points_required),15);
+            await post(admin,'/customer/deleteReward',{id:Number(reward.id)});
+            assert.ok(!(await api(admin,'/customer/getRewards')).rewards.some(x=>x.id===reward.id));
         });
         let booking;
         await scenario('HTTP13 Booking conflict, branch isolation, cancellation approval',async()=>{
@@ -278,7 +348,7 @@ async function capture(s) {
             await post(cashier,'/order/checkout',{...payload,order_code:'CI-SHORT',items:[{id:1,name:'Test direct',qty:999,price:30000}],total_amount:29970000,final_amount:32367600,customer_pay:32367600,change_amount:0},200,false);
             orderId=Number((await post(cashier,'/order/checkout',payload)).order_id); assert.ok(orderId);
             const list=await api(admin,'/orderManage/getOrders?date_preset=ALL&keyword=CI-SALE-01');
-            assert.equal(list.total_records,1);
+            assert.equal(Number(list.total_records),1);
             const detail=await api(admin,'/orderManage/getOrderDetail?id='+orderId); assert.equal(Number(detail.order.final_amount),32400);
             await api(manager,'/orderManage/getOrderDetail?id='+orderId,{success:false});
             await api(cashier,'/order/getOrderHistory');

@@ -13,7 +13,11 @@ $db->exec("INSERT INTO tables(id,area_id,table_name) VALUES(90,1,'CI TABLE'),(91
 $db->exec("INSERT IGNORE INTO loyalty_settings(id) VALUES(1)");
 $db->exec("INSERT INTO rewards(reward_name,points_required,min_rank,stock) VALUES('CI Reward',20,'Bronze',5)");
 $db->exec("UPDATE ingredients SET cost_price=100 WHERE id=1");
+$db->exec("UPDATE products SET modifiers_config='[]' WHERE id=1");
+$now=new DateTimeImmutable('now',new DateTimeZone('Asia/Ho_Chi_Minh'));
+$hour=(int)$now->format('G');
+$shiftType=$hour>=6 && $hour<14 ? 'morning' : ($hour>=14 && $hour<22 ? 'afternoon' : 'night');
 $db->exec("INSERT INTO ingredient_batches(branch_id,ingredient_id,batch_code,initial_qty,remaining_qty,expiry_date) VALUES(1,1,'CI-COFFEE',500,500,DATE_ADD(CURDATE(),INTERVAL 20 DAY))");
 $db->exec("INSERT INTO system_settings(setting_key,setting_value) VALUES('vat_percent','8') ON DUPLICATE KEY UPDATE setting_value='8'");
-$db->prepare("INSERT INTO shifts(id,branch_id,user_id,cashier_id,shift_name,shift_type,start_time,initial_cash,status) VALUES(90,1,1,'T01','CI SHIFT','morning',?,100000,'open')")->execute([(new DateTimeImmutable('now',new DateTimeZone('Asia/Ho_Chi_Minh')))->format('Y-m-d H:i:s')]);
+$db->prepare("INSERT INTO shifts(id,branch_id,user_id,cashier_id,shift_name,shift_type,start_time,initial_cash,status) VALUES(90,1,1,'T01','CI SHIFT',?,?,100000,'open')")->execute([$shiftType,$now->format('Y-m-d H:i:s')]);
 echo "PASS prepared isolated browser data\n";

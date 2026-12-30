@@ -244,7 +244,7 @@ $baseUrl  = defined('BASE_URL') ? BASE_URL : '';
                                     $imgSrc = !empty($pImg) ? $baseUrl . '/uploads/' . $pImg : 'https://placehold.co/150x110?text=No+Image';
                                 ?>
                                 <div class="product-img-wrapper">
-                                    <img src="<?= $imgSrc ?>" class="product-img" alt="<?= htmlspecialchars($pName) ?>" onerror="this.src='https://placehold.co/150x110?text=No+Image'">
+                                    <img src="<?= $imgSrc ?>" class="product-img" alt="<?= htmlspecialchars($pName) ?>" onerror="this.onerror=null;this.src='https://placehold.co/150x110?text=No+Image'">
                                     <?php if ($isExpired): ?>
                                         <span class="product-unavailable-tag">HẾT HẠN</span>
                                     <?php elseif ($isOutOfStock): ?>

@@ -1,6 +1,6 @@
 <?php
 // app/views/customer/index.php
-require_once '../app/views/layouts/header.php';
+require_once APP_PATH . '/Views/layouts/header.php';
 $canAdmin = $isAdmin ?? false;
 $canAdjust = $canAdjust ?? $canAdmin;
 ?>
@@ -613,4 +613,4 @@ $canAdjust = $canAdjust ?? $canAdmin;
 
 <script>const CRM_BASE_URL = "<?= BASE_URL ?>";</script>
 <script src="<?= BASE_URL ?>/js/customer.js?v=<?= time() ?>"></script>
-<?php require_once '../app/views/layouts/footer.php'; ?>
+<?php require_once APP_PATH . '/Views/layouts/footer.php'; ?>
