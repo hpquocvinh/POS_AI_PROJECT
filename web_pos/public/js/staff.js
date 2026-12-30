@@ -1,5 +1,8 @@
 // public/js/staff.js
 
+function staffApiBase() {
+    return String(document.querySelector('meta[name="smart-base-url"]')?.content || (typeof STAFF_BASE_URL !== 'undefined' ? STAFF_BASE_URL : '')).replace(/\/+$/, '');
+}
 let staffModalInstance = null;
 let detailModalInstance = null;
 let branchModalInstance = null;
@@ -70,7 +73,7 @@ async function submitStaffForm(e) {
     }
 
     try {
-        const res = await fetch(`${String(document.querySelector('meta[name="smart-base-url"]')?.content || STAFF_BASE_URL).replace(/\/+$/, '')}/staff/save`, { method: 'POST', body: formData });
+        const res = await fetch(`${staffApiBase()}/staff/save`, { method: 'POST', body: formData });
         const data = await res.json();
         if (data.success) {
             staffModalInstance.hide();
@@ -83,27 +86,23 @@ async function submitStaffForm(e) {
     }
 }
 
-function toggleStaffStatus(id, fullname, currentStatus) {
-    const isLocking = currentStatus === 1;
-    showCustomConfirm({
-        title: isLocking ? 'Xác Nhận Khóa Tài Khoản' : 'Mở Khóa Tài Khoản',
-        message: isLocking
-            ? `Bạn có chắc muốn tạm khóa tài khoản của nhân viên "${fullname}"? Nhân viên này sẽ không thể đăng nhập POS.`
-            : `Mở khóa đăng nhập lại cho nhân viên "${fullname}"?`,
-        type: isLocking ? 'danger' : 'primary',
-        confirmText: isLocking ? 'Khóa tài khoản' : 'Mở khóa',
-        onConfirm: async () => {
-            const fd = new FormData();
-            fd.append('id', id);
-            const res = await fetch(`${STAFF_BASE_URL}/staff/toggleStatus`, { method: 'POST', body: fd });
-            const data = await res.json();
-            if (data.success) {
-                location.reload();
-            } else {
-                showCustomAlert(data.message || 'Thao tác thất bại!', 'Lỗi', 'danger');
-            }
-        }
+async function toggleStaffStatus(id, fullname, currentStatus) {
+    const isLocking = Number(currentStatus) === 1;
+    const decision = await showCustomActionDialog({
+        title: isLocking ? 'Xác nhận khóa tài khoản' : 'Mở khóa tài khoản',
+        message: isLocking ? 'Tạm khóa tài khoản của ' + fullname + '? Nhân viên sẽ không thể đăng nhập.' : 'Cho phép ' + fullname + ' đăng nhập lại?',
+        type: isLocking ? 'danger' : 'primary', confirmText: isLocking ? 'Khóa tài khoản' : 'Mở khóa'
     });
+    if (!decision.confirmed) return;
+    try {
+        const fd = new FormData();
+        fd.append('id', id);
+        fd.append('status', isLocking ? '0' : '1');
+        const res = await fetch(staffApiBase() + '/staff/toggleStatus', {method:'POST',body:fd});
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Thao tác thất bại.');
+        location.reload();
+    } catch (err) { showCustomAlert(err.message || 'Không thể kết nối máy chủ.', 'Thông báo', 'danger'); }
 }
 
 let staffDetailRequest = 0;
@@ -119,7 +118,7 @@ async function viewStaffDetail(id) {
     detailModalInstance.show();
 
     try {
-        const base = String(document.querySelector('meta[name="smart-base-url"]')?.content || STAFF_BASE_URL).replace(/\/+$/, '');
+        const base = staffApiBase();
         const query = new URLSearchParams({id: String(id)});
         const res = await fetch(`${base}/staff/detail?${query}`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
         const json = await res.json();
@@ -193,53 +192,50 @@ async function viewStaffDetail(id) {
     }
 }
 
+let auditRequestId = 0;
 async function filterAuditLogs() {
+    const requestId = ++auditRequestId;
     const params = new URLSearchParams({
         keyword: document.getElementById('log-filter-keyword').value.trim(),
         user_id: document.getElementById('log-filter-user').value,
         module: document.getElementById('log-filter-module').value,
-        severity: document.getElementById('log-filter-severity').value
+        severity: document.getElementById('log-filter-severity').value,
+        date_from: document.getElementById('log-filter-from')?.value || '',
+        date_to: document.getElementById('log-filter-to')?.value || ''
     });
-
     const tbody = document.getElementById('audit-logs-tbody');
-    tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted"><i class="fa-solid fa-spinner fa-spin me-2"></i> Đang lọc dữ liệu...</td></tr>';
-
-    const res = await fetch(`${STAFF_BASE_URL}/staff/filterLogs?${params.toString()}`);
-    const data = await res.json();
-    if (!data.success || !data.logs.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">Không tìm thấy nhật ký thao tác phù hợp với bộ lọc.</td></tr>';
-        return;
+    if (params.get('date_from') && params.get('date_to') && params.get('date_from') > params.get('date_to')) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger py-4">Ngày bắt đầu không được sau ngày kết thúc.</td></tr>';return;
     }
-
-    tbody.innerHTML = data.logs.map(l => {
-        const sevLabel = l.severity === 'danger' ? 'Nhạy cảm' : (l.severity === 'warning' ? 'Lưu ý' : 'Bình thường');
-        return `
-            <tr>
-                <td class="small text-muted fw-semibold">${l.created_at}</td>
-                <td>
-                    <div class="fw-bold text-dark small">${l.actor_name}</div>
-                    <span class="badge bg-light text-secondary border" style="font-size:10px;">${l.actor_role}</span>
-                </td>
-                <td class="small">${l.branch_name || 'CN01'}</td>
-                <td><span class="badge bg-primary-subtle text-primary text-uppercase">${l.module}</span></td>
-                <td class="fw-bold small text-dark">${l.target_code || '--'}</td>
-                <td class="small">${l.summary}</td>
-                <td class="text-center"><span class="badge audit-severity-${l.severity} rounded-pill px-2">${sevLabel}</span></td>
-            </tr>
-        `;
-    }).join('');
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">Đang lọc dữ liệu...</td></tr>';
+    try {
+        const res = await fetch(staffApiBase() + '/staff/filterLogs?' + params.toString(), {headers:{Accept:'application/json'},cache:'no-store'});
+        const data = await res.json();
+        if (requestId !== auditRequestId) return;
+        if (!res.ok || !data.success || !Array.isArray(data.logs)) throw new Error(data.message || 'Không thể tải nhật ký.');
+        if (!data.logs.length) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">Không tìm thấy nhật ký phù hợp.</td></tr>';return;
+        }
+        tbody.innerHTML = data.logs.map(l => {
+            const sev = ['danger','warning','normal'].includes(l.severity) ? l.severity : 'normal';
+            const label = {danger:'Nhạy cảm',warning:'Lưu ý',normal:'Bình thường'}[sev];
+            const e = staffDetailText;
+            return `<tr><td class="small text-muted fw-semibold">${e(l.created_at)}</td><td><div class="fw-bold small">${e(l.actor_name)}</div><span class="badge bg-light text-secondary border">${e(l.actor_role)}</span></td><td class="small">${e(l.branch_name || '—')}</td><td><span class="badge bg-primary-subtle text-primary text-uppercase">${e(l.module)}</span></td><td class="fw-bold small">${e(l.target_code || '—')}</td><td class="small">${e(l.summary)}</td><td class="text-center"><span class="badge audit-severity-${sev} rounded-pill">${label}</span></td></tr>`;
+        }).join('');
+    } catch (err) {
+        if (requestId === auditRequestId) tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger py-4">'+staffDetailText(err.message || 'Không thể lọc nhật ký.')+'</td></tr>';
+    }
 }
-
 function resetAuditFilter() {
-    document.getElementById('log-filter-keyword').value = '';
-    document.getElementById('log-filter-user').value = '';
-    document.getElementById('log-filter-module').value = '';
-    document.getElementById('log-filter-severity').value = '';
+    for (const id of ['keyword','user','module','severity','from','to']) {
+        const el = document.getElementById('log-filter-'+id); if (el) el.value = '';
+    }
     filterAuditLogs();
 }
 
 function openBranchModal(branch = null) {
     document.getElementById('branchForm').reset();
+    document.getElementById('branch-form-error').classList.add('d-none');
     if (branch) {
         document.getElementById('branchModalTitle').textContent = 'Cập Nhật Chi Nhánh';
         document.getElementById('branch-id').value = branch.id;
@@ -257,13 +253,16 @@ function openBranchModal(branch = null) {
 
 async function submitBranchForm(e) {
     e.preventDefault();
-    const formData = new FormData(e.target);
-    const res = await fetch(`${STAFF_BASE_URL}/staff/saveBranch`, { method: 'POST', body: formData });
-    const data = await res.json();
-    if (data.success) {
+    const form = e.target;
+    const submit = form.querySelector('[type="submit"]');
+    const error = document.getElementById('branch-form-error');
+    error.classList.add('d-none'); submit.disabled = true;
+    try {
+        const res = await fetch(staffApiBase() + '/staff/saveBranch', { method:'POST', body:new FormData(form) });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Không thể lưu chi nhánh.');
         branchModalInstance.hide();
-        showCustomAlert(data.message, 'Thành công', 'success', () => location.reload());
-    } else {
-        showCustomAlert(data.message || 'Không thể lưu chi nhánh!', 'Thông báo', 'warning');
-    }
+        location.reload();
+    } catch (err) {error.textContent=err.message || 'Không thể lưu chi nhánh. Vui lòng thử lại.';error.classList.remove('d-none');}
+    finally {submit.disabled=false;}
 }

@@ -31,7 +31,7 @@ $canAdjust = $canAdjust ?? $canAdmin;
                     <i class="fa-solid fa-file-excel me-1"></i> Xuất Excel
                 </a>
                 <?php endif; ?>
-                <button type="button" class="btn btn-dark fw-bold rounded-3 px-4 py-2 shadow-sm" onclick="openCustomerFormModal()">
+                <button type="button" class="btn btn-primary app-header-action fw-bold rounded-3 px-4 py-2 shadow-sm" onclick="openCustomerFormModal()">
                     <i class="fa-solid fa-user-plus me-1"></i> Thêm Hội Viên Mới
                 </button>
             </div>
@@ -241,7 +241,7 @@ $canAdjust = $canAdjust ?? $canAdmin;
                 <div class="row g-3 mb-3">
                     <div class="col-md-6">
                         <label class="form-label fw-semibold small">Số Điện Thoại <span class="text-danger">*</span></label>
-                        <input type="text" id="cust-form-phone" class="form-control rounded-3" placeholder="0901234567">
+                        <input type="tel" id="cust-form-phone" class="form-control rounded-3" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" placeholder="Nhập số điện thoại khách hàng">
                     </div>
                     <div class="col-md-6">
                         <label class="form-label fw-semibold small">Hạng Thẻ</label>
@@ -261,7 +261,7 @@ $canAdjust = $canAdjust ?? $canAdmin;
                     </div>
                     <div class="col-md-6">
                         <label class="form-label fw-semibold small">Email</label>
-                        <input type="email" id="cust-form-email" class="form-control rounded-3" placeholder="khachhang@gmail.com">
+                        <input type="email" id="cust-form-email" class="form-control rounded-3" placeholder="Nhập email khách hàng">
                     </div>
                 </div>
                 <div>

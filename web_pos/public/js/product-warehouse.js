@@ -6,7 +6,7 @@
 
 document.addEventListener("DOMContentLoaded", function () {
     const BASE_URL = window.POS_BASE_URL || '';
-    const IS_ADMIN = Boolean(window.POS_IS_ADMIN);
+    const IS_ADMIN = Boolean(document.getElementById('btnSaveProductRecipe'));
     const INGREDIENTS_LIST = Array.isArray(window.POS_INGREDIENTS_LIST) ? window.POS_INGREDIENTS_LIST : [];
 
     // =========================================================================
@@ -861,6 +861,7 @@ document.addEventListener("DOMContentLoaded", function () {
         };
 
         window.removeModalRecipeRow = function (idx) {
+            if (!IS_ADMIN) return;
             currentRecipeItems.splice(idx, 1);
             renderRecipeRows();
         };
@@ -916,6 +917,7 @@ document.addEventListener("DOMContentLoaded", function () {
         const btnSaveProductRecipe = document.getElementById('btnSaveProductRecipe');
         if (btnSaveProductRecipe) {
             btnSaveProductRecipe.addEventListener('click', async function () {
+                if (!currentRecipeItems.length) { showRecipeAlert('Công thức pha chế cần ít nhất một nguyên liệu.', 'danger'); return; }
                 const pid = document.getElementById('recipeProductId').value;
                 const res = await fetch(`${BASE_URL}/product/saveRecipe`, {
                     method: 'POST',
@@ -1527,20 +1529,42 @@ document.addEventListener("DOMContentLoaded", function () {
             });
         }
         renderBomTable(false);
-        productForm.addEventListener('submit', function (e) {
+        productForm.addEventListener('submit', async function (e) {
+            e.preventDefault();
+            const errorBox = document.getElementById('product-form-error');
+            const fail = (message, field) => {
+                errorBox.textContent = message;
+                errorBox.classList.remove('d-none');
+                const input = field ? productForm.elements.namedItem(field) : null;
+                if (input && input.focus) { input.classList.add('is-invalid');input.focus(); }
+                errorBox.scrollIntoView({behavior:'smooth',block:'center'});
+            };
+            errorBox.classList.add('d-none');
+            productForm.querySelectorAll('.is-invalid').forEach(x=>x.classList.remove('is-invalid'));
+            const sale = Number(priceInput?.value), cost = Number(costPriceInput?.value);
+            if (!(sale > 0 && sale <= 100000000 && cost >= 0 && sale > cost)) {fail('Giá bán phải lớn hơn giá vốn và nằm trong khoảng hợp lệ.','price');return;}
             if (isComboCheckbox && isComboCheckbox.checked && comboItems.length < 2) {
                 e.preventDefault();
-                showToastAlert('danger', 'Gói Combo phải bao gồm tối thiểu 2 món thành phần!');
+                fail('Gói Combo phải bao gồm tối thiểu 2 món thành phần!');
                 comboBuilderCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 return;
             }
             if (imageInput && imageInput.files && imageInput.files[0]) {
                 if (imageInput.files[0].size > 3 * 1024 * 1024) {
                     e.preventDefault();
-                    showToastAlert('danger', 'Kích thước ảnh vượt quá 3MB! Vui lòng chọn ảnh nhẹ hơn.');
+                    fail('Kích thước ảnh vượt quá 3MB. Vui lòng chọn ảnh nhẹ hơn.');
                     return;
                 }
             }
+            const submit = productForm.querySelector('[type="submit"]');
+            if (submit) submit.disabled=true;
+            try {
+                const response = await fetch(productForm.action,{method:'POST',body:new FormData(productForm),headers:{'X-Product-Form':'1',Accept:'application/json'}});
+                const result = await response.json();
+                if (!response.ok || !result.success) {fail(result.message || 'Không thể lưu sản phẩm.',result.field);return;}
+                location.href = BASE_URL.replace(/\/+$/,'') + '/product';
+            } catch(err) {fail('Không thể lưu sản phẩm. Vui lòng kiểm tra kết nối và thử lại.');}
+            finally {if(submit)submit.disabled=false;}
         });
     }
 });

@@ -68,6 +68,12 @@ document.addEventListener("DOMContentLoaded", function() {
     searchInput.addEventListener('input', filterCategories);
     statusFilter.addEventListener('change', filterCategories);
 
+    document.getElementById('addCategoryModal')?.addEventListener('show.bs.modal', event => {
+        const type = event.relatedTarget?.dataset.categoryCreate || selectedType || 'product';
+        const modal = event.target;
+        modal.querySelector('[name="type"]').value = type;
+        modal.querySelector('.modal-title').textContent = type === 'ingredient' ? 'Thêm nhóm nguyên liệu' : 'Thêm danh mục món';
+    });
     // Mở Modal Sửa & đổ dữ liệu
     const editModal = new bootstrap.Modal(document.getElementById('editCategoryModal'));
     document.querySelectorAll('.btn-edit-trigger').forEach(btn => {

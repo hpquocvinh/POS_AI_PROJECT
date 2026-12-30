@@ -135,7 +135,7 @@ class OrderManageController extends Controller {
     // API xử lý Hủy hóa đơn / Hoàn tiền (Kiểm tra phân quyền Quản trị viên)
     public function cancelOrder() {
         header('Content-Type: application/json');
-        $role = $_SESSION['user']['role'] ?? 'admin';
+        $role = $this->getCurrentRole();
         if (!in_array(strtolower($role), ['admin', 'manager'], true)) {
             echo json_encode([
                 'success' => false,
@@ -158,11 +158,12 @@ class OrderManageController extends Controller {
 
         $actorName = $_SESSION['user']['fullname'] ?? ($_SESSION['user']['username'] ?? 'Quản trị viên');
         $branchId = $this->getActiveBranchId();
-        $res = $this->orderManageModel->cancelAndRefundOrder($orderId, $reason, $actorName, $branchId);
+        $stockAction = (string)($input['stock_action'] ?? '');
+        $res = $this->orderManageModel->cancelAndRefundOrder($orderId, $reason, $actorName, $branchId, 0, 0, '', $stockAction);
         if (!empty($res['success'])) {
             $reviewerId = (int)($_SESSION['user']['id'] ?? 0);
             $this->orderManageModel->closePendingAfterDirectCancel($orderId, $reviewerId, $actorName);
-            AuditLogger::log('ORDER', 'CANCEL_DIRECT', 'Quản lý hủy/hoàn đơn #' . $orderId . ': ' . $reason, (string)$orderId, 'danger', ['order_id'=>$orderId,'reason'=>$reason], $branchId);
+            AuditLogger::log('ORDER', 'CANCEL_DIRECT', 'Quản lý hủy/hoàn đơn #' . $orderId . ': ' . $reason, (string)$orderId, 'danger', ['order_id'=>$orderId,'reason'=>$reason,'stock_action'=>$res['stock_action']], $branchId);
         }
         echo json_encode($res);
         exit;
@@ -237,7 +238,7 @@ class OrderManageController extends Controller {
                 // Việc đổi trạng thái yêu cầu được thực hiện trong cùng transaction hoàn đơn.
                 $result = $this->orderManageModel->cancelAndRefundOrder(
                     (int)$request['order_id'], $request['reason'], $reviewer, $branchId,
-                    $requestId, $reviewerId, $reviewReason
+                    $requestId, $reviewerId, $reviewReason, (string)($input['stock_action'] ?? '')
                 );
                 if (empty($result['success'])) $this->jsonResponse($result, 422);
             } else {
@@ -245,8 +246,8 @@ class OrderManageController extends Controller {
                     $this->jsonResponse(['success'=>false,'message'=>'Yêu cầu đã được xử lý bởi người khác.'],409);
                 }
             }
-            AuditLogger::log('ORDER', $decision === 'approved' ? 'APPROVE_CANCEL' : 'REJECT_CANCEL', ($decision === 'approved' ? 'Duyệt hủy' : 'Từ chối hủy') . ' đơn #' . (int)$request['order_id'], (string)$request['order_id'], $decision === 'approved' ? 'danger' : 'normal', ['request_id'=>$requestId,'request_reason'=>$request['reason'],'review_reason'=>$reviewReason], (int)$request['branch_id']);
-            $this->jsonResponse(['success'=>true,'message'=>$decision === 'approved' ? 'Đã duyệt và hủy/hoàn tiền đơn hàng.' : 'Đã từ chối yêu cầu hủy đơn.']);
+            AuditLogger::log('ORDER', $decision === 'approved' ? 'APPROVE_CANCEL' : 'REJECT_CANCEL', ($decision === 'approved' ? 'Duyệt hủy' : 'Từ chối hủy') . ' đơn #' . (int)$request['order_id'], (string)$request['order_id'], $decision === 'approved' ? 'danger' : 'normal', ['request_id'=>$requestId,'request_reason'=>$request['reason'],'review_reason'=>$reviewReason,'stock_action'=>$result['stock_action'] ?? null], (int)$request['branch_id']);
+            $this->jsonResponse(['success'=>true,'message'=>$decision === 'approved' ? $result['message'] : 'Đã từ chối yêu cầu hủy đơn.']);
         } catch (Throwable $e) {
             $this->jsonResponse(['success'=>false,'message'=>'Không thể xử lý yêu cầu hủy đơn.'],500);
         }

@@ -27,6 +27,7 @@
 </div>
 
 <form id="createProductForm" action="<?= BASE_URL ?>/product/store" method="POST" enctype="multipart/form-data">
+    <div id="product-form-error" class="alert alert-danger d-none" role="alert" aria-live="polite"></div>
     <input type="hidden" name="recipe_items_json" id="recipeItemsJson" value="[]">
     <input type="hidden" name="create_product_token" value="<?= htmlspecialchars($_SESSION['create_product_token'] ?? '', ENT_QUOTES) ?>">
     <input type="hidden" name="combo_items_json" id="comboItemsJson" value="<?= htmlspecialchars(json_encode($draft['items'] ?? [], JSON_UNESCAPED_UNICODE), ENT_QUOTES) ?>">

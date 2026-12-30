@@ -67,6 +67,9 @@ class CustomerController extends Controller {
             echo json_encode(['success' => false, 'message' => 'Vui lòng nhập đầy đủ họ tên và số điện thoại!']);
             exit;
         }
+        if (!preg_match('/^[0-9]{10}$/D', $phone)) {
+            $this->jsonResponse(['success'=>false,'message'=>'Số điện thoại phải gồm đúng 10 chữ số.'],422);
+        }
         if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             echo json_encode(['success' => false, 'message' => 'Định dạng Email không hợp lệ (ví dụ: ten@gmail.com)!']);
             exit;

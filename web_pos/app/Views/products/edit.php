@@ -67,6 +67,7 @@
     }
 ?>
 <form id="editProductForm" action="<?= BASE_URL ?>/product/update" method="POST" enctype="multipart/form-data">
+    <div id="product-form-error" class="alert alert-danger d-none" role="alert" aria-live="polite"></div>
     <input type="hidden" name="id" value="<?= $product->id ?>">
     <input type="hidden" name="recipe_items_json" id="recipeItemsJson" value='<?= htmlspecialchars(json_encode($initialBom, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>'>
     <input type="hidden" name="combo_items_json" id="comboItemsJson" value='<?= htmlspecialchars(json_encode($initialCombo, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>'>

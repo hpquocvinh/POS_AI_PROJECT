@@ -137,6 +137,9 @@ class OrderController extends Controller {
                 exit;
             }
 
+            if (!preg_match('/^[0-9]{10}$/D', $phone)) {
+                $this->jsonResponse(['success'=>false,'message'=>'Số điện thoại phải gồm đúng 10 chữ số.'],422);
+            }
             $db = Database::getInstance();
             $check = $db->prepare("SELECT id FROM customers WHERE phone = ?");
             $check->execute([$phone]);
@@ -563,7 +566,8 @@ class OrderController extends Controller {
             $this->jsonResponse(['success'=>false,'message'=>'Vui lòng nhập số tiền thực đếm và vốn lẻ bàn giao.'],422);
         }
         try {
-            $stats=$this->model('ShiftModel')->close((int)($data['shift_id']??0),$this->getCheckoutBranchId(),(float)$data['ending_cash_actual'],(float)$data['retained_cash'],trim((string)($data['variance_note']??'')),(int)$_SESSION['user']['id'],AccessPolicy::role($_SESSION['user'])!=='cashier');
+            $stats=$this->model('ShiftModel')->close((int)($data['shift_id']??0),$this->getCheckoutBranchId(),(float)$data['ending_cash_actual'],(float)$data['retained_cash'],trim((string)($data['variance_note']??'')),(int)$_SESSION['user']['id'],true);
+            AuditLogger::log('POS','CLOSE_SHIFT','Kết ca và đối soát tiền mặt', (string)($data['shift_id']??0),'normal',['shift_id'=>(int)($data['shift_id']??0),'closed_by'=>(int)$_SESSION['user']['id']],$this->getCheckoutBranchId());
             $this->jsonResponse(['success'=>true,'message'=>'Kết ca và lưu báo cáo thành công.','stats'=>$stats]);
         } catch(Throwable $e) {
             if ($e instanceof RuntimeException && in_array((int)$e->getCode(),[403,409,422],true)) $this->jsonResponse(['success'=>false,'message'=>$e->getMessage()],(int)$e->getCode());

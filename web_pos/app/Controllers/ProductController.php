@@ -687,12 +687,24 @@ class ProductController extends Controller {
         ]);
     }
 
+    private function sendProductFormError(): void {
+        if (!$this->isProductAjax()) return;
+        $error = $_SESSION['error'] ?? 'Không thể lưu sản phẩm. Vui lòng thử lại.';
+        unset($_SESSION['error']);
+        $this->jsonResponse(['success'=>false,'message'=>$error],422);
+    }
+
+    private function isProductAjax(): bool {
+        return ($_SERVER['HTTP_X_PRODUCT_FORM'] ?? '') === '1';
+    }
+
     public function store() {
         $this->requireAdminOnly(false);
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (empty($_SESSION['create_product_token']) || !hash_equals($_SESSION['create_product_token'], (string)($_POST['create_product_token'] ?? ''))) {
                 $_SESSION['error']='Phiên tạo món đã hết hạn. Vui lòng mở lại biểu mẫu.';
+                $this->sendProductFormError();
                 header('Location: '.BASE_URL.'/product/create'); exit;
             }
             $product_code   = trim($_POST['product_code'] ?? '');
@@ -717,30 +729,39 @@ class ProductController extends Controller {
 
             if (empty($product_code) || empty($product_name) || empty($category_id)) {
                 $_SESSION['error'] = "Vui lòng điền đầy đủ các trường bắt buộc (*)!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/create");
                 exit;
             }
 
             if ($price <= 0 || $price > $maxLimit) {
+                if ($this->isProductAjax()) $this->jsonResponse(['success'=>false,'field'=>'price','message'=>'Giá bán không hợp lệ. Vui lòng nhập lại.'],422);
                 $_SESSION['error'] = "Giá bán phải lớn hơn 0 và không vượt quá 100,000,000 đ!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/create");
                 exit;
             }
 
             if ($cost_price < 0 || $cost_price > $maxLimit || $cost_price >= $price) {
+                if ($this->isProductAjax()) $this->jsonResponse(['success'=>false,'field'=>'price','message'=>'Giá bán phải lớn hơn giá vốn. Vui lòng nhập lại.'],422);
                 $_SESSION['error'] = "Giá bán phải lớn hơn giá vốn và nằm trong khoảng hợp lệ!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/create");
                 exit;
             }
 
             if ($this->productModel->checkCodeExists($product_code)) {
+                if ($this->isProductAjax()) $this->jsonResponse(['success'=>false,'field'=>'product_code','message'=>'Mã sản phẩm đã tồn tại. Vui lòng nhập mã khác.'],422);
                 $_SESSION['error'] = "Mã SKU '{$product_code}' đã tồn tại trong hệ thống!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/create");
                 exit;
             }
 
             if ($this->productModel->checkNameExists($product_name)) {
+                if ($this->isProductAjax()) $this->jsonResponse(['success'=>false,'field'=>'product_name','message'=>'Tên sản phẩm đã tồn tại. Vui lòng nhập tên khác.'],422);
                 $_SESSION['error'] = "Sản phẩm tên '{$product_name}' đã tồn tại trong hệ thống!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/create");
                 exit;
             }
@@ -752,10 +773,12 @@ class ProductController extends Controller {
                     $existing = $this->productModel->findEquivalentCombo($comboItems);
                     if ($existing) {
                         $_SESSION['error']='Combo có cùng thành phần và số lượng đã tồn tại.';
-                        header('Location: '.BASE_URL.'/product/edit?id='.$existing); exit;
+                        $this->sendProductFormError();
+                header('Location: '.BASE_URL.'/product/edit?id='.$existing); exit;
                     }
                 } catch (RuntimeException $e) {
-                    $_SESSION['error']=$e instanceof PDOException ? 'Chưa thể kiểm tra thực đơn. Vui lòng thử lại.' : $e->getMessage(); header('Location: '.BASE_URL.'/product/create'); exit;
+                    $_SESSION['error']=$e instanceof PDOException ? 'Chưa thể kiểm tra thực đơn. Vui lòng thử lại.' : $e->getMessage(); $this->sendProductFormError();
+                header('Location: '.BASE_URL.'/product/create'); exit;
                 }
             }
 
@@ -768,11 +791,13 @@ class ProductController extends Controller {
                 $fileExtension = $this->uploadedImageExtension($_FILES['image']);
                 if (!$fileExtension) {
                     $_SESSION['error']='Chỉ nhận ảnh JPG, PNG, WebP, GIF hoặc AVIF tối đa 8 MB.';
-                    header('Location: '.BASE_URL.'/product/create'); exit;
+                    $this->sendProductFormError();
+                header('Location: '.BASE_URL.'/product/create'); exit;
                 }
                 $imageName = time() . '_' . uniqid() . '.' . $fileExtension;
                 if (!move_uploaded_file($_FILES['image']['tmp_name'], $uploadDir . $imageName)) {
-                    $_SESSION['error']='Chưa thể lưu ảnh. Vui lòng thử lại.'; header('Location: '.BASE_URL.'/product/create'); exit;
+                    $_SESSION['error']='Chưa thể lưu ảnh. Vui lòng thử lại.'; $this->sendProductFormError();
+                header('Location: '.BASE_URL.'/product/create'); exit;
                 }
             }
 
@@ -799,6 +824,7 @@ class ProductController extends Controller {
             } catch (Throwable $e) {
                 error_log('[Tạo món] '.$e->getMessage());
                 $_SESSION['error'] = 'Chưa thể lưu món hoặc combo. Kiểm tra thành phần, tên và giá bán trước khi thử lại.';
+                $this->sendProductFormError();
                 header('Location: '.BASE_URL.'/product/create'); exit;
             }
             if ($newProductId) {
@@ -811,10 +837,12 @@ class ProductController extends Controller {
                 $typeLabel = $is_combo ? 'Combo ưu đãi' : 'sản phẩm';
                 AuditLogger::log('PRODUCT', 'CREATE_PRODUCT', "Thêm {$typeLabel} mới: {$product_name} ({$product_code}) - Giá " . number_format($price) . "đ", $product_code, 'normal');
                 $_SESSION['success'] = "Thêm {$typeLabel} mới thành công!";
+                if ($this->isProductAjax()) $this->jsonResponse(['success'=>true,'message'=>$_SESSION['success']]);
                 header("Location: " . BASE_URL . "/product");
                 exit;
             } else {
                 $_SESSION['error'] = "Đã xảy ra lỗi khi lưu sản phẩm vào CSDL!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/create");
                 exit;
             }
@@ -881,24 +909,31 @@ class ProductController extends Controller {
 
             if (empty($product_code) || empty($product_name) || empty($category_id)) {
                 $_SESSION['error'] = "Vui lòng điền đầy đủ các trường bắt buộc (*)!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/edit?id=" . $id);
                 exit;
             }
 
             if ($price <= 0 || $cost_price < 0 || $cost_price >= $price) {
+                if ($this->isProductAjax()) $this->jsonResponse(['success'=>false,'field'=>'price','message'=>'Giá bán phải lớn hơn giá vốn. Vui lòng nhập lại.'],422);
                 $_SESSION['error'] = "Giá bán phải lớn hơn giá vốn và hợp lệ!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/edit?id=" . $id);
                 exit;
             }
 
             if ($this->productModel->checkCodeExists($product_code, $id)) {
+                if ($this->isProductAjax()) $this->jsonResponse(['success'=>false,'field'=>'product_code','message'=>'Mã sản phẩm đã tồn tại. Vui lòng nhập mã khác.'],422);
                 $_SESSION['error'] = "Mã SKU '{$product_code}' đã trùng với sản phẩm khác!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/edit?id=" . $id);
                 exit;
             }
 
             if ($this->productModel->checkNameExists($product_name, $id)) {
+                if ($this->isProductAjax()) $this->jsonResponse(['success'=>false,'field'=>'product_name','message'=>'Tên sản phẩm đã tồn tại. Vui lòng nhập tên khác.'],422);
                 $_SESSION['error'] = "Tên sản phẩm '{$product_name}' đã trùng với sản phẩm khác!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/edit?id=" . $id);
                 exit;
             }
@@ -908,12 +943,14 @@ class ProductController extends Controller {
                 $fileExtension = $this->uploadedImageExtension($_FILES['image']);
                 if (!$fileExtension) {
                     $_SESSION['error']='Chỉ nhận ảnh JPG, PNG, WebP, GIF hoặc AVIF tối đa 8 MB.';
-                    header('Location: '.BASE_URL.'/product/edit?id='.$id); exit;
+                    $this->sendProductFormError();
+                header('Location: '.BASE_URL.'/product/edit?id='.$id); exit;
                 }
                 $imageName = time() . '_' . uniqid() . '.' . $fileExtension;
                 if (!move_uploaded_file($_FILES['image']['tmp_name'], $uploadDir . $imageName)) {
                     $_SESSION['error']='Chưa thể lưu ảnh. Vui lòng thử lại.';
-                    header('Location: '.BASE_URL.'/product/edit?id='.$id); exit;
+                    $this->sendProductFormError();
+                header('Location: '.BASE_URL.'/product/edit?id='.$id); exit;
                 }
                 // Giữ ảnh cũ để các chứng từ hoặc dữ liệu hiện tại vẫn tham chiếu đúng.
             }
@@ -955,10 +992,12 @@ class ProductController extends Controller {
 
                 AuditLogger::log('PRODUCT', 'UPDATE_PRODUCT', "Cập nhật thực đơn/công thức: {$product_name} ({$product_code}) - Giá " . number_format($price) . "đ", $product_code, 'normal');
                 $_SESSION['success'] = "Cập nhật sản phẩm thành công!";
+                if ($this->isProductAjax()) $this->jsonResponse(['success'=>true,'message'=>$_SESSION['success']]);
                 header("Location: " . BASE_URL . "/product");
                 exit();
             } else {
                 $_SESSION['error'] = "Cập nhật sản phẩm thất bại!";
+                $this->sendProductFormError();
                 header("Location: " . BASE_URL . "/product/edit?id=" . $id);
                 exit();
             }
@@ -1064,7 +1103,15 @@ class ProductController extends Controller {
         }
 
         $product = $this->productModel->getProductById($productId);
-        $result = $this->productModel->saveProductRecipes($productId, $items, true);
+        if (!$product || !is_array($items) || !$items || (int)$product->is_combo === 1 || (int)$product->manage_stock === 1) {
+            $this->jsonResponse(['success'=>false,'message'=>'Món pha chế phải có ít nhất một nguyên liệu hợp lệ.'],422);
+        }
+        foreach ($items as $item) {
+            if (!is_array($item) || (int)($item['ingredient_id']??0)<=0 || !is_numeric($item['quantity_required']??null) || (float)$item['quantity_required']<=0) {
+                $this->jsonResponse(['success'=>false,'message'=>'Định lượng nguyên liệu không hợp lệ.'],422);
+            }
+        }
+        $result = $this->productModel->saveProductRecipes($productId, $items, true, false);
         if ($result['success']) {
             $costFormatted = number_format($result['calculated_cost']);
             AuditLogger::log('PRODUCT', 'UPDATE_BOM_RECIPE', "Cập nhật công thức BOM cho món {$product->product_name} (Cost mới: {$costFormatted}đ)", $product->product_code ?? null, 'normal');

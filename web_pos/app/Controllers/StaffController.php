@@ -159,7 +159,15 @@ class StaffController extends Controller {
         }
 
         $branchScope = $this->getCurrentRole() === 'manager' ? (int)($_SESSION['user']['branch_id'] ?? 1) : 0;
-        $res = $this->staffModel->toggleStaffStatus($staffId, $branchScope);
+        if (!isset($_POST['status']) || !in_array((string)$_POST['status'], ['0','1'],true)) {
+            $this->jsonResponse(['success'=>false,'message'=>'Trạng thái tài khoản không hợp lệ.'],422);
+        }
+        try {
+            $res = $this->staffModel->toggleStaffStatus($staffId, $branchScope, (int)$_POST['status']);
+        } catch (Throwable $e) {
+            error_log('[Khóa tài khoản] '.$e->getMessage());
+            $this->jsonResponse(['success'=>false,'message'=>'Không thể cập nhật trạng thái tài khoản.'],503);
+        }
         if ($res['success']) {
             $stText = $res['new_status'] === 1 ? 'Mở khóa tài khoản' : 'Khóa tài khoản';
             AuditLogger::log('staff', 'toggle_staff_status', "{$stText}: {$res['user']['fullname']}", $res['user']['username'], 'warning');
@@ -172,7 +180,12 @@ class StaffController extends Controller {
      */
     public function saveBranch() {
         $this->requireRole(['admin'], true);
-        $res = $this->staffModel->saveBranch($_POST);
+        try {
+            $res = $this->staffModel->saveBranch($_POST);
+        } catch (Throwable $e) {
+            error_log('[Lưu chi nhánh] '.$e->getMessage());
+            $this->jsonResponse(['success'=>false,'message'=>'Không thể lưu chi nhánh. Kiểm tra mã, tên và cấu hình cơ sở dữ liệu.'],503);
+        }
         if ($res['success']) {
             AuditLogger::log('staff', 'save_branch', "Cập nhật thông tin chi nhánh: " . trim($_POST['branch_name'] ?? ''), strtoupper(trim($_POST['branch_code'] ?? '')), 'normal');
         }
@@ -190,6 +203,7 @@ class StaffController extends Controller {
             ? (int)($_GET['branch_id'] ?? $this->getActiveBranchId())
             : (int)($_SESSION['user']['branch_id'] ?? 1);
 
+        try {
         $logs = $this->staffModel->getAuditLogs([
             'branch_id' => $branchId,
             'user_id'   => $_GET['user_id'] ?? '',
@@ -201,5 +215,9 @@ class StaffController extends Controller {
         ], 150);
 
         $this->jsonResponse(['success' => true, 'logs' => $logs]);
+        } catch (Throwable $e) {
+            error_log('[Lọc nhật ký] '.$e->getMessage());
+            $this->jsonResponse(['success'=>false,'message'=>'Không thể lọc nhật ký vận hành.'],503);
+        }
     }
 }

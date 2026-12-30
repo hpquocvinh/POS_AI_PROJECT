@@ -56,12 +56,17 @@ class FloorPlanModel {
         if ($areaId <= 0 || $name === '' || !in_array($type, ['dine_in', 'takeaway', 'online'], true)) {
             throw new RuntimeException('Thông tin bàn không hợp lệ.', 422);
         }
+        $this->db->beginTransaction();
+        try {
         // Cả khu vực đích lẫn bàn nguồn phải thuộc chi nhánh của phiên đăng nhập.
-        $area = $this->db->prepare("SELECT id FROM areas WHERE id = ? AND branch_id = ? AND status = 1");
+        $area = $this->db->prepare("SELECT id FROM areas WHERE id = ? AND branch_id = ? AND status = 1 FOR UPDATE");
         $area->execute([$areaId, $branchId]);
         if (!$area->fetchColumn()) {
             throw new RuntimeException('Khu vực không thuộc chi nhánh hoặc đã khóa.', 403);
         }
+        $duplicate = $this->db->prepare("SELECT id FROM tables WHERE area_id=? AND LOWER(TRIM(table_name))=LOWER(TRIM(?)) AND id<>? LIMIT 1");
+        $duplicate->execute([$areaId,$name,$id]);
+        if ($duplicate->fetchColumn()) throw new RuntimeException('Tên bàn đã tồn tại trong khu vực. Vui lòng nhập tên khác.',422);
         if ($id > 0) {
             $exists = $this->db->prepare("SELECT t.id FROM tables t INNER JOIN areas a ON a.id=t.area_id WHERE t.id=? AND a.branch_id=?");
             $exists->execute([$id, $branchId]);
@@ -76,6 +81,11 @@ class FloorPlanModel {
         } else {
             $this->db->prepare("INSERT INTO tables (area_id, table_name, table_type, status, is_active) VALUES (?, ?, ?, 0, 1)")
                 ->execute([$areaId, $name, $type]);
+        }
+        $this->db->commit();
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
         }
         return 'Đã lưu bàn.';
     }

@@ -177,14 +177,47 @@
         finally{setBusy(false);}
     }
 
+    function refreshPosTableMap() {
+        const map = document.getElementById('table-map-body-collapse');
+        if (!map) return;
+        const fragment = document.createDocumentFragment();
+        let total=0;
+        for (const area of state.areas.filter(a=>active(a.status))) {
+            const tables=state.tables.filter(t=>Number(t.area_id)===Number(area.id) && active(t.is_active) && t.table_type==='dine_in');
+            if (!tables.length) continue;
+            const group=document.createElement('div');group.className='mb-2';
+            const title=document.createElement('div');title.className='fw-bold text-uppercase text-secondary mb-1 small';title.textContent=area.area_name;
+            const row=document.createElement('div');row.className='row g-2';
+            for(const table of tables) {
+                const id=Number(table.id);
+                const old=document.getElementById('table-btn-'+id);
+                const col=document.createElement('div');col.className='col-6 col-sm-4 col-md-3 col-xl-2';
+                const badge=old || document.createElement('div');
+                if (!old) {
+                    const st=Number(table.status);
+                    badge.className='table-badge '+(st===1?'status-occupied':st===2?'status-reserved':st===3?'status-paid':'status-available');
+                    badge.innerHTML='<div class="d-flex justify-content-between align-items-center"><div class="fw-bold text-dark text-truncate" style="font-size:13px"></div><span class="status-dot"></span></div><small class="text-muted d-block status-label mt-1"></small>';
+                    badge.querySelector('.status-label').textContent=st===1?'Có khách':st===2?'Đã đặt':st===3?'Đã thanh toán':'Trống';
+                }
+                badge.id='table-btn-'+id;badge.dataset.areaId=String(area.id);
+                badge.querySelector('.text-truncate').textContent=table.table_name;
+                badge.onclick=()=>selectTable(id,table.table_name);
+                col.append(badge);row.append(col);total++;
+            }
+            group.append(title,row);fragment.append(group);
+        }
+        if (!total) {const empty=document.createElement('div');empty.className='text-center text-muted py-2';empty.textContent='Chưa có danh sách khu vực và bàn.';fragment.append(empty);}
+        map.replaceChildren(fragment);
+        if(typeof fetchReservationsFromDB==='function') fetchReservationsFromDB();
+    }
     async function save(action,payload,afterSave) {
         if(state.busy)return;
         setBusy(true);feedback('Đang lưu thay đổi…');
         try{
             const result=await request(action,payload);
-            $('fp-footer-note').textContent='Đã lưu. Sơ đồ POS sẽ cập nhật khi mở lại trang; lưu hoặc hoàn tất đơn đang thao tác trước khi tải lại.';
+            $('fp-footer-note').textContent='Đã lưu thay đổi sơ đồ POS.';
             // Giữ phản hồi thành công kể cả khi lần tải danh sách tiếp theo gặp lỗi.
-            try{await reload();afterSave?.();feedback(result.message,'success');}
+            try{await reload();refreshPosTableMap();afterSave?.();feedback(result.message,'success');}
             catch(_){feedback(result.message+' Không tải lại được danh sách; vui lòng đóng và mở lại cấu hình.','warning');}
         }catch(e){feedback(e.message,'error');}
         finally{setBusy(false);}
@@ -212,6 +245,8 @@
     $('fp-table-form').addEventListener('submit',e=>{
         e.preventDefault();
         if(!selectedId('fp-table-area')||!$('fp-table-name').value.trim()){feedback('Hãy chọn khu vực và nhập tên bàn.','warning');return;}
+        const tableName=$('fp-table-name').value.trim().toLocaleLowerCase('vi');
+        if(state.tables.some(t=>Number(t.area_id)===selectedId('fp-table-area') && Number(t.id)!==selectedId('fp-table-id') && String(t.table_name).trim().toLocaleLowerCase('vi')===tableName)) {feedback('Tên bàn đã tồn tại trong khu vực. Vui lòng nhập tên khác.','error');return;}
         save('saveTable',{id:selectedId('fp-table-id'),area_id:selectedId('fp-table-area'),table_name:$('fp-table-name').value.trim(),table_type:$('fp-table-type').value},()=>resetTable());
     });
     $('fp-new-area').addEventListener('click',()=>resetArea(true));

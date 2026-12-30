@@ -273,7 +273,7 @@ class StaffModel {
         return (int)$stmt->fetchColumn() > 0;
     }
 
-    public function toggleStaffStatus($staffId, $branchId = 0) {
+    public function toggleStaffStatus($staffId, $branchId = 0, $desiredStatus = null) {
         $sql = "SELECT id, username, fullname, status FROM users WHERE id = :id";
         $params = [':id' => (int)$staffId];
         if ((int)$branchId > 0) {
@@ -287,7 +287,8 @@ class StaffModel {
         if (!$user) {
             return ['success' => false, 'message' => 'Không tìm thấy nhân viên!'];
         }
-        $newStatus = ((int)$user['status'] === 1) ? 0 : 1;
+        $newStatus = $desiredStatus === null ? (((int)$user['status'] === 1) ? 0 : 1) : (int)$desiredStatus;
+        if (!in_array($newStatus, [0,1], true)) return ['success'=>false,'message'=>'Trạng thái không hợp lệ.'];
         $updateSql = "UPDATE users SET status = :st WHERE id = :id";
         $updateParams = [':st' => $newStatus, ':id' => (int)$staffId];
         if ((int)$branchId > 0) {
@@ -325,6 +326,8 @@ class StaffModel {
             $stmt->execute([':code' => $code, ':name' => $name, ':address' => $address, ':phone' => $phone, ':status' => $status, ':id' => $id]);
             return ['success' => true, 'message' => 'Đã cập nhật thông tin chi nhánh!'];
         } else {
+            $this->db->beginTransaction();
+            try {
             $sql = "INSERT INTO branches (branch_code, branch_name, address, phone, status, created_at)
                     VALUES (:code, :name, :address, :phone, :status, NOW())";
             $stmt = $this->db->prepare($sql);
@@ -335,7 +338,13 @@ class StaffModel {
             $this->db->prepare("INSERT IGNORE INTO branch_ingredient_stocks (branch_id, ingredient_id, stock_quantity)
                                 SELECT :bid, id, 0 FROM ingredients")->execute([':bid' => $newBranchId]);
 
+            $this->db->commit();
             return ['success' => true, 'message' => 'Đã thêm chi nhánh mới vào chuỗi!'];
+            } catch (Throwable $e) {
+                if ($this->db->inTransaction()) $this->db->rollBack();
+                if ($e instanceof PDOException && (string)$e->getCode()==='23000') return ['success'=>false,'message'=>'Mã chi nhánh đã tồn tại hoặc dữ liệu không hợp lệ.'];
+                throw $e;
+            }
         }
     }
 
@@ -355,8 +364,8 @@ class StaffModel {
             $params[':user_id'] = (int)$filters['user_id'];
         }
         if (!empty($filters['module'])) {
-            $where[] = "a.module = :module";
-            $params[':module'] = $filters['module'];
+            $where[] = "LOWER(a.module) = :module";
+            $params[':module'] = strtolower(trim($filters['module']));
         }
         if (!empty($filters['severity'])) {
             $where[] = "a.severity = :severity";
@@ -371,8 +380,8 @@ class StaffModel {
             $params[':date_to'] = $filters['date_to'];
         }
         if (!empty($filters['keyword'])) {
-            $where[] = "(a.summary LIKE :kw OR a.target_code LIKE :kw OR a.actor_name LIKE :kw)";
-            $params[':kw'] = '%' . $filters['keyword'] . '%';
+            $where[] = "(a.summary LIKE :kw1 OR a.target_code LIKE :kw2 OR a.actor_name LIKE :kw3)";
+            $params[':kw1'] = $params[':kw2'] = $params[':kw3'] = '%' . $filters['keyword'] . '%';
         }
 
         $sql = "SELECT a.*, b.branch_name, b.branch_code, u.staff_code

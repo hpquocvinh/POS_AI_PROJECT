@@ -219,6 +219,15 @@ class OrderManageModel {
     }
 
     /** Hoàn tồn sản phẩm đóng gói đúng chi nhánh; combo được bung ngược về các món con. */
+    private function assertProductRestorable(int $productId, int $branchId): void {
+        $stmt = $this->db->prepare("SELECT COALESCE(bps.expiry_date, p.expiry_date) AS expiry_date FROM products p LEFT JOIN branch_product_status bps ON bps.product_id=p.id AND bps.branch_id=? WHERE p.id=? FOR UPDATE");
+        $stmt->execute([$branchId, $productId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row || (!empty($row['expiry_date']) && $row['expiry_date'] < date('Y-m-d'))) {
+            throw new RuntimeException('Sản phẩm không còn đủ điều kiện hoàn tồn. Vui lòng đối soát hoặc chọn không hoàn tồn.');
+        }
+    }
+
     private function restoreProductStockForBranch($productId, $quantity, $branchId, $depth = 0) {
         if ($depth > 8 || $productId <= 0 || $quantity <= 0 || $branchId <= 0) return;
         $st = $this->db->prepare("SELECT id, manage_stock, is_combo FROM products WHERE id = ? LIMIT 1");
@@ -234,6 +243,7 @@ class OrderManageModel {
             // Tiếp tục để hoàn cả tồn trực tiếp nếu combo có bật quản lý tồn riêng.
         }
         if ((int)$product['manage_stock'] === 1) {
+            $this->assertProductRestorable((int)$productId, (int)$branchId);
             $upsert = $this->db->prepare("INSERT INTO branch_product_status (branch_id, product_id, is_available, stock_quantity) VALUES (?, ?, 1, ?) ON DUPLICATE KEY UPDATE stock_quantity = stock_quantity + VALUES(stock_quantity)");
             $upsert->execute([$branchId, (int)$productId, (int)$quantity]);
             $this->db->prepare("UPDATE products p SET p.stock_quantity = (SELECT COALESCE(SUM(bps.stock_quantity),0) FROM branch_product_status bps WHERE bps.product_id = p.id) WHERE p.id = ?")
@@ -248,11 +258,13 @@ class OrderManageModel {
     private function restoreIngredientBatchesFromOrderLogs($order, $branchId, $actorName) {
         if ($branchId <= 0 || empty($order['order_code'])) return;
         $needle = '%đơn #' . $order['order_code'] . '%';
-        $logs = $this->db->prepare("SELECT id, ingredient_id, note FROM ingredient_logs WHERE branch_id = ? AND action_type = 'export' AND note LIKE ? ORDER BY id ASC");
+        $logs = $this->db->prepare("SELECT id, ingredient_id, change_qty, note FROM ingredient_logs WHERE branch_id = ? AND action_type = 'export' AND note LIKE ? ORDER BY id ASC");
         $logs->execute([$branchId, $needle]);
         $ingredientModel = new IngredientModel($this->db);
         $restored = [];
         foreach ($logs->fetchAll(PDO::FETCH_ASSOC) as $log) {
+            if (!preg_match('/đơn #' . preg_quote((string)$order['order_code'], '/') . '(?=\s|$)/u', (string)$log['note'])) continue;
+            $logRestored = 0.0;
             preg_match_all('/\[([^\]]+)\]/u', (string)$log['note'], $groups);
             foreach (($groups[1] ?? []) as $group) {
                 // Mỗi nhóm FEFO có dạng: MÃ_LÔ (-số_lượng), MÃ_LÔ_2 (-số_lượng)
@@ -263,15 +275,22 @@ class OrderManageModel {
                     $batchCode = trim($m[1]);
                     $qty = (float)$m[2];
                     if ($batchCode === '' || $qty <= 0) continue;
-                    $batchQ = $this->db->prepare("SELECT id, note FROM ingredient_batches WHERE branch_id = ? AND ingredient_id = ? AND batch_code = ? LIMIT 1 FOR UPDATE");
+                    $batchQ = $this->db->prepare("SELECT id, note, expiry_date FROM ingredient_batches WHERE branch_id = ? AND ingredient_id = ? AND batch_code = ? LIMIT 1 FOR UPDATE");
                     $batchQ->execute([$branchId, (int)$log['ingredient_id'], $batchCode]);
                     $batch = $batchQ->fetch(PDO::FETCH_ASSOC);
-                    if (!$batch || stripos((string)($batch['note'] ?? ''), 'Xuất hủy:') !== false) continue;
+                    if (!$batch || stripos((string)($batch['note'] ?? ''), 'Xuất hủy:') !== false ||
+                        (!empty($batch['expiry_date']) && $batch['expiry_date'] < date('Y-m-d'))) {
+                        throw new RuntimeException('Lô nguyên liệu không còn đủ điều kiện hoàn tồn. Hãy đối soát hoặc chọn không hoàn tồn.');
+                    }
                     $this->db->prepare("UPDATE ingredient_batches SET remaining_qty = remaining_qty + ?, status = 1 WHERE id = ? AND branch_id = ?")
                              ->execute([$qty, (int)$batch['id'], $branchId]);
                     $key = (int)$log['ingredient_id'];
                     $restored[$key] = ($restored[$key] ?? 0) + $qty;
+                    $logRestored += $qty;
                 }
+            }
+            if (abs($logRestored - abs((float)$log['change_qty'])) > 0.002) {
+                throw new RuntimeException('Nhật ký xuất lô không đủ thông tin hoàn tồn. Vui lòng đối soát hoặc chọn không hoàn tồn.');
             }
         }
         foreach ($restored as $ingredientId => $qty) {
@@ -284,7 +303,10 @@ class OrderManageModel {
     }
 
     // Nghiệp vụ Hủy hóa đơn / Hoàn tiền: Cập nhật trạng thái, hoàn tồn kho và điều chỉnh lại điểm thành viên
-    public function cancelAndRefundOrder($orderId, $reason, $actorName = 'Quản trị viên', $branchId = 0, $cancelRequestId = 0, $reviewerId = 0, $reviewReason = '') {
+    public function cancelAndRefundOrder($orderId, $reason, $actorName = 'Quản trị viên', $branchId = 0, $cancelRequestId = 0, $reviewerId = 0, $reviewReason = '', $stockAction = '') {
+        if (!in_array($stockAction, ['restore', 'waste'], true)) {
+            return ['success'=>false,'message'=>'Vui lòng chọn cách xử lý tồn kho.'];
+        }
         try {
             $this->db->beginTransaction();
 
@@ -315,6 +337,10 @@ class OrderManageModel {
                 return ['success' => false, 'message' => 'Trạng thái đơn hàng hiện tại không hỗ trợ hủy.'];
             }
 
+            $paid = $order['order_status'] === 'completed';
+            $stockAction = $paid ? $stockAction : 'none';
+            $stockLabel = ['restore'=>'Hoàn tồn hàng còn sử dụng được', 'waste'=>'Không hoàn tồn (ghi nhận hao hụt)', 'none'=>'Đơn chưa thanh toán, không hoàn tồn'][$stockAction];
+
             // Ghi nhận dấu vết hủy đơn vào Audit Log
             $existingLogs = !empty($order['audit_log']) ? json_decode($order['audit_log'], true) : [];
             if (!is_array($existingLogs)) $existingLogs = [];
@@ -328,26 +354,43 @@ class OrderManageModel {
             $existingLogs[] = [
                 'time'   => date('H:i d/m'),
                 'actor'  => $actorName,
-                'action' => "Xác nhận hủy hóa đơn & hoàn tiền — Lý do: {$reason}"
+                'action' => ($paid ? 'Hủy hóa đơn/hoàn tiền' : 'Hủy đơn chưa thanh toán') . ' — ' . $stockLabel . ' — Lý do: ' . $reason,
+                'stock_action' => $stockAction
             ];
 
             // Bước 1: Cập nhật trạng thái đơn sang cancelled
             $stmtUpd = $this->db->prepare("UPDATE orders SET order_status = 'cancelled', cancel_reason = ?, audit_log = ? WHERE id = ?");
             $stmtUpd->execute([$reason, json_encode($existingLogs, JSON_UNESCAPED_UNICODE), $orderId]);
 
-            // Bước 2: Hoàn trả tồn kho đúng chi nhánh và đúng lô FEFO đã bị trừ.
-            $orderBranchId = (int)$order['branch_id'];
-            $stmtDetails = $this->db->prepare("SELECT od.*, p.manage_stock, p.is_combo FROM order_details od LEFT JOIN products p ON od.product_id = p.id WHERE od.order_id = ?");
-            $stmtDetails->execute([$orderId]);
-            $details = $stmtDetails->fetchAll(PDO::FETCH_ASSOC);
-            foreach ($details as $d) {
-                if (strpos($d['item_note'] ?? '', '[QUÀ TẶNG') !== false) continue;
-                $this->restoreProductStockForBranch((int)$d['product_id'], (int)$d['quantity'], $orderBranchId);
+            // Chỉ hoàn những hàng đã xuất khi thanh toán; món đã chế biến không tăng tồn.
+            if ($stockAction === 'restore') {
+                $orderBranchId = (int)$order['branch_id'];
+                $issuedProducts = null;
+                foreach ($existingLogs as $entry) {
+                    if (isset($entry['issued_products']) && is_array($entry['issued_products'])) $issuedProducts = $entry['issued_products'];
+                }
+                if ($issuedProducts !== null) {
+                    foreach ($issuedProducts as $pid => $qty) {
+                        $this->assertProductRestorable((int)$pid, $orderBranchId);
+                        $stock = $this->db->prepare("UPDATE branch_product_status SET stock_quantity = stock_quantity + ? WHERE branch_id = ? AND product_id = ?");
+                        $stock->execute([(int)$qty, $orderBranchId, (int)$pid]);
+                        if ($stock->rowCount() !== 1) throw new RuntimeException('Không tìm thấy tồn sản phẩm gốc; vui lòng đối soát.');
+                        $this->db->prepare("UPDATE products p SET p.stock_quantity = (SELECT COALESCE(SUM(bps.stock_quantity),0) FROM branch_product_status bps WHERE bps.product_id = p.id) WHERE p.id = ?")->execute([(int)$pid]);
+                    }
+                } else {
+                    // Đơn lịch sử chưa có snapshot: đối soát thành phần hiện tại trước khi chọn hoàn.
+                    $stmtDetails = $this->db->prepare("SELECT od.*, p.manage_stock, p.is_combo FROM order_details od LEFT JOIN products p ON od.product_id = p.id WHERE od.order_id = ?");
+                    $stmtDetails->execute([$orderId]);
+                    foreach ($stmtDetails->fetchAll(PDO::FETCH_ASSOC) as $d) {
+                        if (strpos($d['item_note'] ?? '', '[QUÀ TẶNG') !== false) continue;
+                        $this->restoreProductStockForBranch((int)$d['product_id'], (int)$d['quantity'], $orderBranchId);
+                    }
+                }
+                $this->restoreIngredientBatchesFromOrderLogs($order, $orderBranchId, $actorName);
             }
-            $this->restoreIngredientBatchesFromOrderLogs($order, (int)$order['branch_id'], $actorName);
 
             // Bước 3: Điều chỉnh lại điểm thưởng & doanh số tích lũy nếu hóa đơn có gắn thẻ thành viên
-            if (!empty($order['customer_id'])) {
+            if ($paid && !empty($order['customer_id'])) {
                 $cid = (int)$order['customer_id'];
                 $earned = (int)($order['points_earned'] ?? 0);
                 $redeemed = (int)($order['points_redeemed'] ?? 0);
@@ -381,7 +424,7 @@ class OrderManageModel {
 
             if ((int)$cancelRequestId > 0) {
                 $reviewUpdate = $this->db->prepare("UPDATE order_cancel_requests SET status='approved', reviewed_by=?, reviewed_by_name=?, review_reason=?, reviewed_at=NOW() WHERE id=? AND order_id=? AND status='pending'");
-                $reviewUpdate->execute([(int)$reviewerId, (string)$actorName, (string)$reviewReason, (int)$cancelRequestId, (int)$orderId]);
+                $reviewUpdate->execute([(int)$reviewerId, (string)$actorName, mb_substr(($reviewReason !== '' ? $reviewReason . ' — ' : '') . $stockLabel, 0, 255), (int)$cancelRequestId, (int)$orderId]);
                 if ($reviewUpdate->rowCount() !== 1) {
                     throw new RuntimeException('Yêu cầu hủy đã được xử lý hoặc không còn hợp lệ; giao dịch hoàn đơn đã được hủy.');
                 }
@@ -390,11 +433,12 @@ class OrderManageModel {
             $this->db->commit();
             return [
                 'success' => true,
-                'message' => "Đã hủy hóa đơn {$order['order_code']}, hoàn trả tồn kho và cập nhật điểm thành viên thành công."
+                'stock_action' => $stockAction, 'message' => "Đã hủy hóa đơn {$order['order_code']}. {$stockLabel}."
             ];
         } catch (Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
-            return ['success' => false, 'message' => 'Không thể hoàn tất thao tác hủy đơn: ' . $e->getMessage()];
+            error_log('[Hủy đơn] ' . $e->getMessage());
+            return ['success'=>false,'message'=>$e instanceof RuntimeException && !($e instanceof PDOException) ? $e->getMessage() : 'Không thể hoàn tất hủy đơn. Vui lòng thử lại.'];
         }
     }
 
@@ -416,7 +460,7 @@ class OrderManageModel {
     /** Danh sách theo chi nhánh đã được Controller xác thực. */
     public function getCancelledOrders(int $branchId): array {
         $sql = "SELECT o.id, o.order_code, o.created_at, o.final_amount, o.cancel_reason,
-                       o.order_status, b.branch_name, u.fullname AS cashier_name
+                       o.order_status, o.audit_log, b.branch_name, u.fullname AS cashier_name
                 FROM orders o
                 LEFT JOIN branches b ON b.id = o.branch_id
                 LEFT JOIN users u ON u.id = o.user_id
@@ -426,7 +470,15 @@ class OrderManageModel {
         $sql .= " ORDER BY o.created_at DESC LIMIT 300";
         $st = $this->db->prepare($sql);
         $st->execute($params);
-        return $st->fetchAll(PDO::FETCH_ASSOC);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as &$row) {
+            $row['stock_action'] = null;
+            foreach ((json_decode($row['audit_log'] ?? '[]', true) ?: []) as $entry) {
+                if (isset($entry['stock_action'])) $row['stock_action'] = $entry['stock_action'];
+            }
+            unset($row['audit_log']);
+        }
+        return $rows;
     }
 
     /** Danh sách theo chi nhánh đã được Controller xác thực. */

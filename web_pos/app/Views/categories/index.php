@@ -33,9 +33,10 @@ foreach ($categoryList as $c) {
         <h4 class="fw-bold mb-1">Quản Lý Danh Mục & Nhóm Nguyên Liệu</h4>
         <p class="text-muted small mb-0">Phân loại danh mục thực đơn bán hàng (POS) và nhóm nguyên vật liệu kho</p>
     </div>
-    <button type="button" class="btn btn-primary app-header-action rounded-pill px-4 fw-bold" data-bs-toggle="modal" data-bs-target="#addCategoryModal">
-        <i class="fa-solid fa-plus me-2"></i>Thêm Danh Mục Mới
-    </button>
+    <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-outline-primary rounded-pill px-3 fw-bold" data-category-create="product" data-bs-toggle="modal" data-bs-target="#addCategoryModal"><i class="fa-solid fa-plus me-1"></i>Thêm danh mục món</button>
+        <button type="button" class="btn btn-primary app-header-action rounded-pill px-3 fw-bold" data-category-create="ingredient" data-bs-toggle="modal" data-bs-target="#addCategoryModal"><i class="fa-solid fa-plus me-1"></i>Thêm nhóm nguyên liệu</button>
+    </div>
 </div>
 
 <!-- Filter Tabs & Search Bar -->

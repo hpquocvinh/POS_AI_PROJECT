@@ -151,7 +151,7 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
                                     <i class="fa-solid fa-pen text-dark"></i>
                                 </button>
                                 <?php if ((int)$st['id'] !== (int)($_SESSION['user']['id'] ?? 0)): ?>
-                                <button class="btn btn-sm btn-light border" title="<?= (int)$st['status'] === 1 ? 'Khóa tài khoản' : 'Mở khóa tài khoản' ?>" onclick="toggleStaffStatus(<?= (int)$st['id'] ?>, '<?= htmlspecialchars($st['fullname'], ENT_QUOTES) ?>', <?= (int)$st['status'] ?>)">
+                                <button class="btn btn-sm btn-light border" title="<?= (int)$st['status'] === 1 ? 'Khóa tài khoản' : 'Mở khóa tài khoản' ?>" data-staff-name="<?= htmlspecialchars($st['fullname'], ENT_QUOTES, 'UTF-8') ?>" onclick="toggleStaffStatus(<?= (int)$st['id'] ?>, this.dataset.staffName, <?= (int)$st['status'] ?>)">
                                     <i class="fa-solid <?= (int)$st['status'] === 1 ? 'fa-lock text-danger' : 'fa-unlock text-success' ?>"></i>
                                 </button>
                                 <?php endif; ?>
@@ -197,11 +197,13 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
                     <label class="form-label small fw-semibold text-muted mb-1">Mức độ cảnh báo</label>
                     <select id="log-filter-severity" class="form-select form-select-sm">
                         <option value="">-- Tất cả mức độ --</option>
-                        <option value="danger">Nghiêm trọng (Hủy đơn/Hủy hàng)</option>
-                        <option value="warning">Cần lưu ý (Hủy bàn/Khóa TK)</option>
-                        <option value="normal">Thao tác thông thường</option>
+                        <option value="danger">Nhạy cảm</option>
+                        <option value="warning">Lưu ý</option>
+                        <option value="normal">Bình thường</option>
                     </select>
                 </div>
+                <div class="col-md-2"><label class="form-label small fw-semibold text-muted mb-1" for="log-filter-from">Từ ngày</label><input type="date" id="log-filter-from" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label class="form-label small fw-semibold text-muted mb-1" for="log-filter-to">Đến ngày</label><input type="date" id="log-filter-to" class="form-control form-control-sm"></div>
                 <div class="col-md-3 d-flex gap-2">
                     <button type="button" class="btn btn-primary btn-sm px-3 fw-semibold" onclick="filterAuditLogs()">
                         <i class="fa-solid fa-filter me-1"></i> Lọc Nhật Ký
@@ -377,6 +379,7 @@ $warningLogs  = count(array_filter($auditLogs, fn($l) => $l['severity'] === 'war
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <form id="branchForm" onsubmit="submitBranchForm(event)">
+                <div id="branch-form-error" class="alert alert-danger mx-3 mt-3 mb-0 d-none" role="alert"></div>
                 <div class="modal-body p-4">
                     <input type="hidden" name="id" id="branch-id" value="0">
                     <div class="row g-3">

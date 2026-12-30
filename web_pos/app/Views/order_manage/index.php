@@ -354,7 +354,7 @@ $assetBase = rtrim(BASE_URL, '/');
                 <input type="hidden" id="cancel-order-id" value="0">
                 <div class="p-3 rounded-3 small mb-3" style="background-color: #fffbeb; border: 1px solid #fde68a; color: #92400e;">
                     <?php if ($canAdmin): ?>
-                        Hệ thống sẽ chuyển hóa đơn <strong id="cancel-order-code-label"></strong> sang <strong>Đã hủy</strong>, hoàn tồn đúng chi nhánh/lô FEFO và điều chỉnh điểm thành viên (nếu có).
+                        Hệ thống sẽ chuyển hóa đơn <strong id="cancel-order-code-label"></strong> sang <strong>Đã hủy</strong>, xử lý tồn theo lựa chọn bên dưới và đối soát điểm thành viên (nếu có).
                     <?php else: ?>
                         Yêu cầu hủy hóa đơn <strong id="cancel-order-code-label"></strong> sẽ được gửi kèm lý do để Admin/Manager xem xét. Thu ngân không trực tiếp hủy hoặc hoàn tiền.
                     <?php endif; ?>
@@ -366,14 +366,43 @@ $assetBase = rtrim(BASE_URL, '/');
                     <button type="button" class="btn btn-xs btn-outline-secondary rounded-pill px-2 py-1" style="font-size: 11px;" onclick="setCancelReason('Đơn hàng trùng lặp trên hệ thống')">Đơn trùng lặp</button>
                 </div>
                 <textarea id="cancel-reason-input" class="form-control rounded-3" rows="2" placeholder="Nhập lý do cụ thể để lưu lịch sử đối soát..."></textarea>
+                <?php if ($canAdmin): ?>
+<label for="cancel-stock-action" class="form-label fw-semibold mt-3">Xử lý tồn kho *</label>
+                <select id="cancel-stock-action" class="form-select">
+                    <option value="">-- Chọn tình trạng hàng --</option>
+                    <option value="restore">Chưa chế biến / còn sử dụng được — hoàn tồn</option>
+                    <option value="waste">Đã chế biến / không thể sử dụng — không hoàn tồn</option>
+                </select>
+                <small class="text-muted d-block mt-2">Chỉ hoàn hàng còn sử dụng được. Với đơn cũ, kiểm tra thành phần combo và lô trước khi hoàn; đơn chưa thanh toán không có tồn đã xuất để hoàn.</small>
+                <?php endif; ?>
+                <div id="cancel-inline-error" class="alert alert-danger d-none mt-3 mb-0" role="alert"></div>
             </div>
             <div class="modal-footer border-top px-4 py-3">
                 <button type="button" class="btn btn-light fw-semibold rounded-3" data-bs-dismiss="modal">Quay Lại</button>
-                <button type="button" class="btn btn-danger fw-bold rounded-3 px-4" onclick="submitCancelOrder()"><?= $canAdmin ? 'Xác Nhận Hủy Đơn' : 'Gửi Yêu Cầu' ?></button>
+                <button type="button" class="btn btn-danger fw-bold rounded-3 px-4" id="cancel-submit" onclick="submitCancelOrder()"><?= $canAdmin ? 'Xác Nhận Hủy Đơn' : 'Gửi Yêu Cầu' ?></button>
             </div>
         </div>
     </div>
 </div>
+<?php if ($canAdmin): ?>
+<div class="modal fade" id="approveCancelModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered"><div class="modal-content rounded-4">
+    <div class="modal-header"><h6 class="modal-title fw-bold">Duyệt yêu cầu hủy đơn</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body">
+      <input type="hidden" id="approve-request-id">
+      <label for="approve-stock-action" class="form-label fw-semibold mt-3">Xử lý tồn kho *</label>
+                <select id="approve-stock-action" class="form-select">
+                    <option value="">-- Chọn tình trạng hàng --</option>
+                    <option value="restore">Chưa chế biến / còn sử dụng được — hoàn tồn</option>
+                    <option value="waste">Đã chế biến / không thể sử dụng — không hoàn tồn</option>
+                </select>
+                <small class="text-muted d-block mt-2">Chỉ hoàn hàng còn sử dụng được. Với đơn cũ, kiểm tra thành phần combo và lô trước khi hoàn; đơn chưa thanh toán không có tồn đã xuất để hoàn.</small>
+      <div id="approve-inline-error" class="alert alert-danger d-none mt-3 mb-0" role="alert"></div>
+    </div>
+    <div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Quay lại</button><button type="button" id="approve-cancel-submit" onclick="submitCancelApproval()" class="btn btn-danger">Duyệt hủy</button></div>
+  </div></div>
+</div>
+<?php endif; ?>
 <!-- KHUNG ẨN PHỤC VỤ IN HÓA ĐƠN KHỔ NHIỆT 80MM -->
 <div id="omReceiptPrintZone" class="d-none"></div>
 

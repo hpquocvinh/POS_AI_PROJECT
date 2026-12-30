@@ -4,8 +4,11 @@ async function handleGlobalBranchChange(sel) {
             const fd = new FormData();
             fd.append('branch_id', branchId);
             fd.append('scope',sel.dataset.scope||'report');
-            if (sel.dataset.scope==='working' && !window.confirm('Chuyển chi nhánh làm việc? Hãy hoàn tất hoặc lưu đơn đang thao tác trước khi chuyển.')) {sel.value=sel.dataset.current;return;}
             sel.disabled=true;
+            if (sel.dataset.scope==='working') {
+                const decision = await showCustomActionDialog({title:'Chuyển chi nhánh làm việc',message:'Hãy hoàn tất hoặc lưu đơn đang thao tác trước khi chuyển.',type:'warning',confirmText:'Chuyển chi nhánh'});
+                if (!decision.confirmed) {sel.value=sel.dataset.current;sel.disabled=false;return;}
+            }
 
             try {
                 const res = await fetch(window.SMART_LAYOUT_BASE + '/staff/switchBranch', { method: 'POST', body: fd });

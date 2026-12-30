@@ -397,6 +397,8 @@ function openCancelOrderModal(orderId, orderCode) {
     document.getElementById('cancel-order-id').value = orderId;
     document.getElementById('cancel-order-code-label').innerText = orderCode;
     document.getElementById('cancel-reason-input').value = '';
+    const choice = document.getElementById('cancel-stock-action'); if (choice) choice.value = '';
+    cancelInlineError('cancel-inline-error', '');
     cancelOrderModal.show();
 }
 function openCancelOrderModalFromBtn(btn) {
@@ -409,31 +411,29 @@ function setCancelReason(text) {
 }
 
 // Gửi yêu cầu hủy hóa đơn lên máy chủ
-function submitCancelOrder() {
+function cancelInlineError(id, message) {
+    const el = document.getElementById(id);
+    if (el) { el.textContent = message; el.classList.toggle('d-none', !message); }
+}
+async function submitCancelOrder() {
     const orderId = Number(document.getElementById('cancel-order-id').value);
-    const reason  = document.getElementById('cancel-reason-input').value.trim();
-
-    if (!reason) {
-        showOmToast('Vui lòng nhập lý do hủy hóa đơn trước khi xác nhận.', 'error');
-        return;
+    const reason = document.getElementById('cancel-reason-input').value.trim();
+    const cashier = OM_EFFECTIVE_ROLE === 'cashier';
+    const stockAction = document.getElementById('cancel-stock-action')?.value || '';
+    if (!reason || (!cashier && !stockAction)) {
+        cancelInlineError('cancel-inline-error', !reason ? 'Vui lòng nhập lý do hủy.' : 'Vui lòng chọn cách xử lý tồn kho.'); return;
     }
-
-    fetch(`${OM_API}/orderManage/${OM_EFFECTIVE_ROLE === 'cashier' ? 'requestCancel' : 'cancelOrder'}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ order_id: orderId, reason: reason })
-    })
-    .then(r => r.json())
-    .then(res => {
-        if (!res.success) {
-            showOmToast(res.message || 'Không thể thực hiện hủy hóa đơn.', 'error');
-            return;
-        }
-        cancelOrderModal.hide();
-        showOmToast(res.message);
-        loadOrders(currentPage);
-        loadCancelRequests();
-    }).catch(() => showOmToast('Không thể kết nối để xử lý hủy đơn.', 'error'));
+    const btn = document.getElementById('cancel-submit'); if (btn.disabled) return; btn.disabled = true;
+    cancelInlineError('cancel-inline-error', '');
+    try {
+        const r = await fetch(`${OM_API}/orderManage/${cashier ? 'requestCancel' : 'cancelOrder'}`, {
+            method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({order_id:orderId,reason,stock_action:stockAction})
+        });
+        const res = await r.json();
+        if (!res.success) throw new Error(res.message || 'Không thể hủy hóa đơn.');
+        cancelOrderModal.hide(); showOmToast(res.message); loadOrders(currentPage); loadCancelRequests(); loadCancelledOrders(); window.refreshSmartNotices?.();
+    } catch(e) { cancelInlineError('cancel-inline-error', e.message || 'Không thể kết nối.'); }
+    finally { btn.disabled = false; }
 }
 
 // Xuất báo cáo Excel theo đúng bộ lọc đang áp dụng
@@ -541,7 +541,7 @@ function loadCancelledOrders() {
         tbody.innerHTML = rows.map(r => {
             const when = r.created_at ? new Date(String(r.created_at).replace(' ', 'T')).toLocaleString('vi-VN') : '—';
             const statusText = r.order_status === 'refunded' ? 'Đã hoàn tiền' : 'Đã hủy';
-            return `<tr><td class="text-nowrap">${escapeHtml(when)}</td><td class="fw-bold">${escapeHtml(r.order_code || ('#' + r.id))}</td><td>${escapeHtml(r.branch_name || '—')}</td><td>${escapeHtml(r.cashier_name || '—')}</td><td class="text-end text-nowrap">${Number(r.final_amount || 0).toLocaleString('vi-VN')} đ</td><td>${escapeHtml(r.cancel_reason || statusText)}<small class="d-block text-muted">${statusText}</small></td></tr>`;
+            return `<tr><td class="text-nowrap">${escapeHtml(when)}</td><td class="fw-bold">${escapeHtml(r.order_code || ('#' + r.id))}</td><td>${escapeHtml(r.branch_name || '—')}</td><td>${escapeHtml(r.cashier_name || '—')}</td><td class="text-end text-nowrap">${Number(r.final_amount || 0).toLocaleString('vi-VN')} đ</td><td>${escapeHtml(r.cancel_reason || statusText)}<small class="d-block text-muted">${statusText} · ${escapeHtml(({restore:'Hoàn tồn',waste:'Không hoàn tồn (hao hụt)',none:'Chưa xuất tồn'})[r.stock_action] || 'Chưa có thông tin xử lý tồn')}</small></td></tr>`;
         }).join('');
     }).catch(() => {
         tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">Không thể tải lịch sử hóa đơn hủy.</td></tr>';
@@ -550,6 +550,13 @@ function loadCancelledOrders() {
 
 async function reviewCancelRequest(requestId, decision) {
     const isApprove = decision === 'approved';
+    if (isApprove) {
+        document.getElementById('approve-request-id').value = requestId;
+        document.getElementById('approve-stock-action').value = '';
+        cancelInlineError('approve-inline-error', '');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('approveCancelModal')).show();
+        return;
+    }
     const result = await showCustomActionDialog({
         title: isApprove ? 'Duyệt yêu cầu hủy đơn' : 'Từ chối yêu cầu hủy đơn',
         message: isApprove
@@ -572,6 +579,24 @@ async function reviewCancelRequest(requestId, decision) {
     }).catch(() => showOmToast('Không thể kết nối để xử lý yêu cầu.', 'error'));
 }
 
+
+async function submitCancelApproval() {
+    const requestId = Number(document.getElementById('approve-request-id').value);
+    const stock_action = document.getElementById('approve-stock-action').value;
+    if (!stock_action) { cancelInlineError('approve-inline-error','Vui lòng chọn cách xử lý tồn kho.'); return; }
+    const btn = document.getElementById('approve-cancel-submit'); if (btn.disabled) return; btn.disabled = true;
+    cancelInlineError('approve-inline-error','');
+    try {
+        const r = await fetch(`${OM_API}/orderManage/reviewCancelRequest`, {
+            method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({request_id:requestId,decision:'approved',stock_action})
+        });
+        const res = await r.json();
+        if (!res.success) throw new Error(res.message || 'Không thể duyệt hủy.');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('approveCancelModal')).hide();
+        showOmToast(res.message); loadCancelRequests(); loadOrders(currentPage); loadCancelledOrders(); window.refreshSmartNotices?.();
+    } catch(e) { cancelInlineError('approve-inline-error', e.message || 'Không thể kết nối.'); }
+    finally { btn.disabled = false; }
+}
 
 async function openReservationCancel(reservationId, customerName) {
     const result = await showCustomActionDialog({

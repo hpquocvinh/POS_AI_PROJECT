@@ -3427,7 +3427,7 @@ function confirmRegisterCustomer() {
     const email   = document.getElementById('reg-cust-email') ? document.getElementById('reg-cust-email').value.trim() : '';
     const address = document.getElementById('reg-cust-address') ? document.getElementById('reg-cust-address').value.trim() : '';
 
-    if (phone.length < 10 || !name) {
+    if (!/^[0-9]{10}$/.test(phone) || !name) {
         showCustomAlert("Vui lòng nhập đầy đủ SĐT (10 số) và Họ tên khách hàng!", "Thiếu Thông Tin", "danger");
         return;
     }

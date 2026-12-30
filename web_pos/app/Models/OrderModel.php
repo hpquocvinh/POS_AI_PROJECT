@@ -5,6 +5,7 @@ require_once __DIR__ . '/IngredientModel.php';
 
 class OrderModel {
     private $db;
+    private $issuedProducts = [];
 
     public function __construct() {
         $this->db = Database::getInstance();
@@ -187,6 +188,7 @@ class OrderModel {
 
             $orderId = $this->db->lastInsertId();
 
+            $this->issuedProducts = [];
             // 5.2 Lưu chi tiết đơn hàng & Tự động trừ Tồn kho (xử lý an toàn khóa ngoại cho Quà Đổi Điểm)
             if (!empty($data['items'])) {
                 $sqlItem = "INSERT INTO order_details (order_id, product_id, quantity, options_json, item_note, unit_price, subtotal) VALUES (?, ?, ?, ?, ?, ?, ?)";
@@ -255,6 +257,11 @@ class OrderModel {
                     $stmtItem->execute([$orderId, $validProductId, $quantity, $optionsJson, $itemNote, $unitPrice, $subtotal]);
                 }
             }
+
+            // Lưu ảnh chụp tồn trực tiếp thực sự đã trừ; không phụ thuộc công thức combo về sau.
+            $checkoutAudit = json_decode($auditLogJson, true);
+            $checkoutAudit[] = ['time'=>$nowTime, 'actor'=>$staffName, 'action'=>'Ghi nhận xuất kho', 'issued_products'=>$this->issuedProducts];
+            $this->db->prepare("UPDATE orders SET audit_log=? WHERE id=?")->execute([json_encode($checkoutAudit, JSON_UNESCAPED_UNICODE), $orderId]);
 
             // 5.3 Cập nhật điểm tiêu dùng & tổng chi tiêu tích lũy cho Khách hàng
             if ($customerId) {
@@ -449,6 +456,7 @@ class OrderModel {
             }
             $this->db->prepare("UPDATE products p SET p.stock_quantity = (SELECT COALESCE(SUM(bps.stock_quantity), 0) FROM branch_product_status bps WHERE bps.product_id = p.id) WHERE p.id = ?")
                      ->execute([$productId]);
+            $this->issuedProducts[$productId] = ($this->issuedProducts[$productId] ?? 0) + $qty;
             return;
         }
 

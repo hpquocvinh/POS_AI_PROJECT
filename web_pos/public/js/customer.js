@@ -189,6 +189,11 @@ function openCustomerFormModal(id = 0) {
 }
 
 function saveCustomerForm() {
+    const phone = document.getElementById('cust-form-phone');
+    if (!/^[0-9]{10}$/.test(phone.value.trim())) {
+        phone.setCustomValidity('Số điện thoại phải gồm đúng 10 chữ số.');
+        phone.reportValidity(); phone.setCustomValidity(''); return;
+    }
     const emailVal = document.getElementById('cust-form-email').value.trim();
     if (emailVal && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
         showCrmToast('Email không đúng định dạng (ví dụ: khachhang@gmail.com)!', 'error');
