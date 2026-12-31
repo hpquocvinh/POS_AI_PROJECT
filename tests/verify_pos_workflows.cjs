@@ -9,7 +9,7 @@ function setup(role='admin'){
   function node(id){
     if(!nodes.has(id)){
       const el={id,value:'',innerText:'',textContent:'',innerHTML:'',style:{},dataset:{},attrs:{},className:'',disabled:false,checked:false,options:[],selectedIndex:0,events:new Map(),
-        querySelector(sel){return node(id+' '+sel)},setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},removeAttribute(k){delete this.attrs[k]},focus(){this.focused=true},remove(){this.removed=true},prepend(c){this.child=c},appendChild(c){this.child=c},addEventListener(k,cb,opt){this.events.set(k,[cb,opt])},
+        querySelector(sel){return node(id+' '+sel)},querySelectorAll(sel){return lists.get(id+' '+sel)||[]},setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},removeAttribute(k){delete this.attrs[k]},focus(){this.focused=true},remove(){this.removed=true},prepend(c){this.child=c},appendChild(c){this.child=c},addEventListener(k,cb,opt){this.events.set(k,[cb,opt])},
         fire(k){const x=this.events.get(k);if(x){if(x[1]?.once)this.events.delete(k);x[0]();}}};
       const cls=()=>new Set(el.className.split(/\s+/).filter(Boolean));
       el.classList={contains:k=>cls().has(k),add(...keys){el.className=[...new Set([...cls(),...keys])].join(' ')},remove(...keys){el.className=[...cls()].filter(k=>!keys.includes(k)).join(' ')},toggle(k,v){const on=v===undefined?!cls().has(k):v;on?this.add(k):this.remove(k);return on;}};
@@ -18,7 +18,7 @@ function setup(role='admin'){
   }
   const modal=id=>({show(){node(id).classList.add('show')},hide(){node(id).classList.remove('show');node(id).fire('hidden.bs.modal')}});
   const window={POS_CONFIG:{baseUrl:'http://fixture.invalid',branchId:1,staffCode:'NV001',userRole:role},smartNotice:(...a)=>alerts.push(a),addEventListener(k,f){winEvents.set(k,f)},removeEventListener(k){winEvents.delete(k)},print(){prints.push(context.document.title);winEvents.get('afterprint')?.()}};
-  const context=vm.createContext({window,document:{title:'POS',body:node('body'),getElementById:node,querySelector:s=>singles.get(s)||null,querySelectorAll:s=>lists.get(s)||[],createElement:()=>node('created-'+nodes.size),addEventListener(){}},bootstrap:{Tab:class{constructor(el){this.el=el}show(){this.el.classList.add('active')}}},sessionStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},localStorage:{getItem(){return null}},CSS:{escape:String},console:{log(){},warn(){},error(){}},setTimeout:(cb,ms)=>{timers.push({cb,ms});return timers.length},clearTimeout(){},fetch:async(url,o={})=>{const u=new URL(url);requests.push({route:u.pathname,query:u.search,body:o.body?JSON.parse(o.body):null});let r=responses.get(u.pathname);if(typeof r==='function')r=r(requests.at(-1));if(r instanceof Error)throw r;return {ok:r?.ok!==false,json:async()=>r||{success:true}};},modal});
+  const context=vm.createContext({window,queueMicrotask,document:{title:'POS',body:node('body'),getElementById:node,querySelector:s=>singles.get(s)||null,querySelectorAll:s=>lists.get(s)||[],createElement:()=>node('created-'+nodes.size),addEventListener(){}},bootstrap:{Tab:class{constructor(el){this.el=el}show(){this.el.classList.add('active')}}},sessionStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},localStorage:{getItem(){return null}},CSS:{escape:String},console:{log(){},warn(){},error(){}},setTimeout:(cb,ms)=>{timers.push({cb,ms});return timers.length},clearTimeout(){},fetch:async(url,o={})=>{const u=new URL(url);requests.push({route:u.pathname,query:u.search,body:o.body?JSON.parse(o.body):null});let r=responses.get(u.pathname);if(typeof r==='function')r=r(requests.at(-1));if(r instanceof Error)throw r;return {ok:r?.ok!==false,json:async()=>r||{success:true}};},modal});
   vm.runInContext(js,context,{filename:src});
   const run=s=>vm.runInContext(s,context),eq=(s,v)=>assert.equal(run(s),v,s);
   run(['shiftModal','customAlertModal','reservationManagerModal','cancelReserveModal','mergeTableModal','splitTableModal','registerCustomerModal','crmMemberModal','vatSettingModal','orderHistoryModal','reprintBillModal','checkoutModal','stickerPrintModal'].map(x=>x+'=modal("'+x+'")').join(';'));
@@ -44,7 +44,7 @@ async function shifts(){
   res('getShiftStatus',active);res('checkShiftTimeout',{timeout:true,message:'Hết ca'});await run('checkOpenShiftFromDB()');await tick();eq('shiftStats.totalRevenue',55000);eq('currentVatPercent',7);assert.match(last(),/Hết ca/);assert.equal(node('btn-checkout').disabled,true);
   res('checkShiftTimeout',{timeout:false});run('checkShiftTimeoutStatus()');await tick();
   res('getShiftStatus',{...active,is_stale_shift:true});await run('checkOpenShiftFromDB()');await tick();eq('isStaleShift',true);assert.match(node('shift-stale-notice').textContent,/ngày trước/);assert.match(node('shift-payment-chart').innerHTML,/54.5%/);
-  run('switchOrderType("takeaway")');assert.match(last(),/Ca cũ/);
+  run('switchOrderType("takeaway")');assert.match(node('shift-stale-notice').textContent,/ngày trước/);assert.equal(node('shiftModal').dataset.shiftMode,'stale');
   run('activeOrders={1:[{qty:1}]};confirmCloseShift()');assert.match(last(),/chưa thanh toán/);
   run('activeOrders={};confirmCloseShift()');assert.match(last(),/tiền mặt thực tế/);
   for(const [value,label] of [[130000,'Khớp'],[131000,'Thừa'],[129000,'Thiếu']]){val('shift-ending-cash-actual',value);run('calculateShiftDifference()');assert.match(node('shift-cash-diff-display').innerText,new RegExp(label));}
@@ -52,7 +52,7 @@ async function shifts(){
   val('shift-retained-cash-next',20000);run('calculateShiftDifference()');assert.match(node('shift-handover-cash-display').textContent,/109[.,]000/);assert.match(node('shift-report-thermal-preview').innerHTML,/Test variance/);
   res('closeShift',{success:false,message:'fixture conflict'});run('confirmCloseShift()');await tick();assert.match(last(),/fixture conflict/);eq('isShiftOpened',true);
   res('closeShift',Error('offline'));run('confirmCloseShift()');await tick();assert.match(last(),/Chưa thể kết ca/);
-  res('closeShift',{success:true,stats});run('confirmCloseShift()');await tick();eq('isShiftOpened',false);eq('isStaleShift',false);assert.equal(storage.size,0);assert.equal(requests.at(-1).body.retained_cash,20000);assert.match(last(),/khóa ca/);
+  res('closeShift',{success:true,stats});run('confirmCloseShift()');await tick();eq('isShiftOpened',false);eq('isStaleShift',false);assert.equal(storage.size,0);assert.equal(requests.at(-1).body.retained_cash,20000);assert.match(last(),/kết ca thành công/);assert.equal(node('shiftModal').dataset.shiftMode,'open');
   assert.ok(f.timers.some(t=>t.ms===250));
   f.modal('customAlertModal').hide();
   res('getShiftStatus',Error('offline'));await run('checkOpenShiftFromDB()');eq('isShiftOpened',false);
@@ -68,7 +68,7 @@ async function floor(){
   const refresh=()=>res('getReservations',{success:true,tables,reservations:data});
   refresh();await run('fetchReservationsFromDB()');
   assert.ok(badges[0].classList.contains('status-reserved'));assert.match(badges[1].querySelector('.status-label').innerText,/Quá giờ/);assert.match(badges[2].querySelector('.status-label').innerText,/Hẹn/);assert.ok(badges[3].classList.contains('status-available'));assert.ok(badges[4].classList.contains('status-occupied'));assert.ok(badges[5].classList.contains('status-paid'));eq('getNextReservationForTable(4)',null);
-  run('selectTable(1,"Bàn 1")');assert.match(last(),/mở ca/);f.modal('shiftModal').hide();
+  run('selectTable(1,"Bàn 1")');assert.equal(node('shiftModal').dataset.shiftMode,'open');assert.match(node('shiftModalTitle').innerHTML,/BẮT BUỘC MỞ CA/);f.modal('shiftModal').hide();
   run('isShiftOpened=true;selectTable(1,"Bàn 1")');assert.match(node('alertTitle').textContent,/giữ chỗ/);assert.match(node('alertMessage').innerHTML,/&lt;Fixture&gt;/);node('r4-res-secondary').onclick();
   run('selectTable(2,"Bàn 2")');assert.match(node('alertTitle').textContent,/quá giờ/);node('r4-res-secondary').onclick();assert.equal(String(node('cancel-target-res-id').value),'12');f.modal('cancelReserveModal').hide();
   run('selectTable(3,"Bàn 3")');assert.match(node('alertTitle').textContent,/sắp tới/);node('r4-res-secondary').onclick();eq('turnaroundTablesMap[3]',true);eq('currentTableId',3);assert.equal(requests.at(-1).body.status,'occupied');
@@ -113,7 +113,7 @@ async function floor(){
 }
 async function crmAndChannels(){
   const f=setup(),{run,eq,node,res,val,last,requests}=f;
-  run('switchOrderType("takeaway")');assert.match(last(),/mở ca/);f.modal('shiftModal').hide();
+  run('switchOrderType("takeaway")');assert.equal(node('shiftModal').dataset.shiftMode,'open');assert.match(node('shiftModalTitle').innerHTML,/BẮT BUỘC MỞ CA/);f.modal('shiftModal').hide();
   run('isShiftOpened=true;switchOrderType("takeaway");addNewTakeawayCard()');eq('currentTableId','MV-02');
   run('cart=[{id:1,name:"Drink",price:20000,qty:2,printedQty:2,size:"L",sugar:"50%",toppings:["Pearls"],note:"No straw",selected_modifiers:[{group_code:"milk",label:"Oat",qty:2}]}];activeOrders[currentTableId]=cart;renderCart();renderTakeawayCards()');assert.match(node('cart-items').innerHTML,/Oat x2/);assert.match(node('cart-items').innerHTML,/disabled/);assert.match(node('takeaway-cards-grid').innerHTML,/2 sản phẩm/);
   run('selectedCustomer={id:1,total_points:1000,member_rank:"Gold",discount_percent:5};appliedPointsDiscount=1000;renderCart()');assert.equal(node('tier-discount-row').classList.contains('d-none'),false);assert.match(node('grand-total').innerText,/40[,.]090/);
