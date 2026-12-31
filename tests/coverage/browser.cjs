@@ -77,9 +77,27 @@ async function htmlForm(s,route,data) {
     const r=await s.context.request.post(BASE+route,{form:{...data,_csrf:s.csrf},maxRedirects:0});
     assert.ok([302,303].includes(r.status()),route);
 }
+async function waitModalReady(s,id) {
+    await expect(s.page.locator(id)).toBeVisible();
+    // Bootstrap ignores hide() while the show transition is still in progress.
+    await expect.poll(()=>s.page.locator(id).evaluate(el=>{
+        const modal=bootstrap.Modal.getInstance(el);
+        return Boolean(modal && modal._isShown && !modal._isTransitioning);
+    }),{timeout:15000}).toBe(true);
+}
 async function closeModal(s,id) {
+    await waitModalReady(s,id);
     await s.page.locator(id+' [data-bs-dismiss=modal]').first().click();
-    await expect(s.page.locator(id)).toBeHidden();
+    await expect(s.page.locator(id)).toBeHidden({timeout:15000});
+}
+async function warehouseAction(s,row,selector) {
+    // The live UI moves secondary actions into a popup outside the table.
+    await row.locator('.warehouse-more').scrollIntoViewIfNeeded();
+    await row.locator('.warehouse-more').click();
+    const menu=s.page.locator('.warehouse-menu-panel');
+    await expect(menu).toBeVisible();
+    await menu.locator(selector).click();
+    await expect(menu).toHaveCount(0);
 }
 async function capture(s) {
     const js=await s.page.coverage.stopJSCoverage();
@@ -317,6 +335,39 @@ async function capture(s) {
             await form(admin,'/staff/switchBranch',{branch_id:'1',scope:'report'});
             await api(admin,'/staff/filterLogs?module=ORDER&severity=danger&keyword=Cancel');
         });
+        await scenario('UI37 Branch selector: cancel working change and isolate reporting scope',async()=>{
+            // No sale or database fixture mutation; switch only the authenticated admin context.
+            try {
+                await go(admin,'/pos','#table-btn-90');
+                const selector=p.locator('#global-branch-selector');
+                await expect(selector).toHaveValue('1');
+                await expect(selector).toHaveAttribute('data-scope','working');
+                await selector.selectOption('2');
+                await waitModalReady(admin,'#globalSaasModal');
+                await expect(p.locator('#saas-modal-title')).toHaveText('Chuyển chi nhánh làm việc');
+                await closeModal(admin,'#globalSaasModal');
+                await expect(selector).toHaveValue('1');
+                await expect(selector).toBeEnabled();
+                await expect(p.locator('#table-btn-90')).toBeVisible();
+                await go(admin,'/dashboard','#global-branch-selector');
+                await expect(selector).toHaveAttribute('data-scope','report');
+                await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),selector.selectOption('0')]);
+                await expect(selector).toHaveValue('0');
+                await go(admin,'/pos','#table-btn-90');
+                await expect(selector).toHaveValue('1');
+                await selector.selectOption('2');
+                await waitModalReady(admin,'#globalSaasModal');
+                await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),p.locator('#saas-action-confirm-btn').click()]);
+                await expect(selector).toHaveValue('2');
+                await expect(p.locator('#table-btn-90')).toHaveCount(0);
+                await expect(p.locator('#table-btn-91')).toBeVisible();
+            } finally {
+                // Restore state even if an assertion fails.
+                await form(admin,'/staff/switchBranch',{branch_id:'1',scope:'working'});
+                await form(admin,'/staff/switchBranch',{branch_id:'1',scope:'report'});
+                await go(admin,'/dashboard','#global-branch-selector');
+            }
+        });
         await scenario('HTTP35 Staff create, validation, role boundaries, update and lock',async()=>{
             const payload={username:'ci_extra_staff',fullname:'CI Extra Staff',role:'cashier',branch_id:'1',status:'1',password:PASS,phone:'0900000099'};
             await form(admin,'/staff/save',{...payload,password:'short'},200,false);
@@ -467,7 +518,7 @@ async function capture(s) {
         await scenario('UI29 FEFO batch details, import preview and stock audit',async()=>{
             await go(admin,'/product?tab=ingredients','#ingredientTable');
             const row=p.locator('#ingredientTable tbody tr').filter({hasText:'Test coffee'}).first();
-            await row.locator('.btn-batches-trigger').click();
+            await warehouseAction(admin,row,'.btn-batches-trigger');
             await expect(p.locator('#batchesIngredientName')).toHaveText('Test coffee');
             await expect(p.locator('#ingredientBatchesBody')).toContainText('CI-COFFEE');
             await closeModal(admin,'#ingredientBatchesModal');
@@ -477,8 +528,7 @@ async function capture(s) {
             await closeModal(admin,'#importIngredientModal');
             const audit=row.locator('.btn-audit-trigger');
             const stock=Number(await audit.getAttribute('data-stock'));
-            // The responsive secondary menu can be collapsed; invoke its real click handler.
-            await audit.evaluate(el=>el.click());
+            await warehouseAction(admin,row,'.btn-audit-trigger');
             await expect(p.locator('#auditIngredientModal')).toBeVisible();
             await expect(p.locator('#auditDiffDisplay')).toContainText('Khớp sổ');
             await p.locator('#auditIngDisplayInput').fill(String(stock+2));
@@ -488,8 +538,19 @@ async function capture(s) {
             await expect(p.locator('#auditDiffDisplay')).toContainText('Hao hụt');
             await p.locator('#auditIngDisplayInput').fill(String(stock));
             await expect(p.locator('#auditReasonInput')).not.toHaveAttribute('required','');
+            await p.locator('#auditIngDisplayInput').fill('');
+            await expect(p.locator('#auditDiffDisplay')).toHaveText('--');
+            const rate=Number(await audit.getAttribute('data-conv-rate'));
+            if(rate>1){
+                await p.locator('#auditUnitMode').selectOption('purchase');
+                await p.locator('#auditIngDisplayInput').fill('2');
+                await expect(p.locator('#auditIngActualBase')).toHaveValue(String(2*rate));
+                await expect(p.locator('#auditConvertedHint')).toContainText('Quy đổi chuẩn kho');
+                await p.locator('#auditUnitMode').selectOption('base');
+                await expect(p.locator('#auditDiffDisplay')).toContainText('Khớp sổ');
+            }
             await closeModal(admin,'#auditIngredientModal');
-            await row.locator('.btn-logs-trigger').evaluate(el=>el.click());
+            await warehouseAction(admin,row,'.btn-logs-trigger');
             await expect(p.locator('#ingredientLogsModal')).toBeVisible();
             await expect(p.locator('#logsIngredientName')).toHaveText('Test coffee');
             await expect(p.locator('#ingredientLogsBody')).not.toContainText('Đang tải dữ liệu');
@@ -751,8 +812,11 @@ async function capture(s) {
               sales_anomalies:{status:'ok',alert_count:1,evaluated_days:14,alerts:[{date:'2026-12-29',actual:500,typical:1000,direction:'down',deviation_percent:-50}]}}}});
             const pair={product_ids:[1,2],products:['Test direct','Test drink'],support:.25,confidence:.5,lift:2,transactions_together:10,recommended:true,recommended_when:'Test direct',offer:{retail:60000,cost:20000,price:53000}};
             const basket=async route=>route.fulfill({json:{success:true,data:{status:'ok',transactions:40,thresholds:{min_support:.01,min_confidence:.25,lift:'> 1'},suggestions:[pair],observed_pairs:[pair,{...pair,recommended:false}]}}});
-            await p.route('**/ai/trends?*',trend);
-            await p.route('**/ai/marketBasket?*',basket);
+            // Match the API pathname only, never the HTML /ai/trendsDashboard route.
+            const trendURL=url=>url.origin===BASE && url.pathname==='/ai/trends';
+            const basketURL=url=>url.origin===BASE && url.pathname==='/ai/marketBasket';
+            await p.route(trendURL,trend);
+            await p.route(basketURL,basket);
             try {
                 await go(admin,'/ai/trendsDashboard','#btn-run-ai');
                 await p.locator('#btn-run-ai').click();
@@ -763,12 +827,21 @@ async function capture(s) {
                 await expect(p.locator('#ai-menu-matrix')).toContainText('Chưa có giá vốn: No cost');
                 await expect(p.locator('#ai-anomalies')).toContainText('-50%');
                 await expect(p.locator('#ai-combos a[href*="ai_pair=1,2"]')).toBeVisible();
+                await expect(p.locator('#btn-run-ai')).toBeEnabled();
+                // Download the actual workbook from the UI and check its uncompressed OOXML entries.
+                const [download]=await Promise.all([p.waitForEvent('download'),p.locator('#btn-ai-excel').click()]);
+                assert.match(download.suggestedFilename(),/^PhanTichXuHuong_.*\.xlsx$/);
+                const workbook=fs.readFileSync(await download.path());
+                assert.equal(workbook.readUInt32LE(0),0x04034b50);
+                assert.ok(workbook.includes(Buffer.from('Combo đề xuất')));
+                assert.ok(workbook.includes(Buffer.from('Test direct + Test drink')));
+                assert.ok(workbook.includes(Buffer.from('Ngày cần chú ý')));
                 noData=true;
                 await p.locator('#ai-range').selectOption('7');
                 await expect(p.locator('#ai-status')).toHaveText('CI empty');
                 await expect(p.locator('#ai-products')).toContainText('Chưa có dữ liệu');
             } finally {
-                await p.unroute('**/ai/trends?*',trend);await p.unroute('**/ai/marketBasket?*',basket);
+                await p.unroute(trendURL,trend);await p.unroute(basketURL,basket);
             }
         });
         await scenario('HTTP19 Logout invalidates session',async()=>{
