@@ -91,3 +91,26 @@ check($normalized[0]['type']==='single' && $normalized[0]['min_select']===1 && $
 check(count($normalized[0]['options'])===1 && $normalized[0]['options'][0]['extra_price']===0 && $normalized[0]['options'][0]['max_qty']===1, 'invalid options and negative price normalized');
 check(count($normalized[0]['options'][0]['ingredients'])===1 && $normalized[0]['options'][0]['ingredients'][0]['quantity']===2.5, 'invalid BOM modifier components discarded');
 check($normalized[1]['min_select']===0 && $normalized[1]['options'][0]['max_qty']===1 && $normalized[2]['max_select']===2, 'stepper and multi-select boundary normalization');
+
+// Edge cases for combo transactions, using the two isolated fixture products.
+$items=[['product_id'=>2,'quantity'=>2],['product_id'=>1,'quantity'=>1]];
+$valid=$product->validateComboItems($items);
+check(array_column($valid,'product_id')===[1,2] && array_column($valid,'quantity')===[1,2],'combo components sorted and quantities preserved');
+foreach ([[], [ ['product_id'=>1,'quantity'=>1] ], [ ['product_id'=>1,'quantity'=>1],['product_id'=>1,'quantity'=>2] ], [ ['product_id'=>1,'quantity'=>0],['product_id'=>2,'quantity'=>1] ], [ ['product_id'=>1,'quantity'=>1],['product_id'=>999999,'quantity'=>1] ]] as $invalid) {
+    $rejected=false;try{$product->validateComboItems($invalid);}catch(RuntimeException $e){$rejected=true;}check($rejected,'invalid combo rejected');
+}
+$comboData=[':category_id'=>1,':product_code'=>'CI-DB-COMBO',':product_name'=>'CI DB combo',':price'=>100000,':cost_price'=>0,':stock_quantity'=>0,':min_stock'=>0,':expiry_date'=>null,':manage_stock'=>0,':is_combo'=>1,':modifiers_config'=>'',':image'=>'default.jpg',':status'=>1];
+$expectedCost=(float)scalar('SELECT cost_price FROM products WHERE id=1')+2*(float)scalar('SELECT cost_price FROM products WHERE id=2');
+check($product->findEquivalentCombo($valid)===null,'combo not yet present');
+$cheap=$comboData;$cheap[':price']=1;$rejected=false;
+try{$product->insertComboProduct($cheap,$valid,1);}catch(RuntimeException $e){$rejected=true;}
+check($rejected && !$product->checkCodeExists('CI-DB-COMBO'),'combo below computed cost rolls back');
+$combo=$product->insertComboProduct($comboData,$valid,1);
+check($combo>0 && $product->findEquivalentCombo(array_reverse($valid))===$combo,'equivalent combo independent of input order');
+check(count($product->getComboItems($combo))===2 && (float)scalar("SELECT cost_price FROM products WHERE id=$combo")===round($expectedCost),'combo cost computed from actual components');
+$duplicate=$comboData;$duplicate[':product_code']='CI-DB-DUP';$duplicate[':product_name']='CI DB duplicate';
+$rejected=false;try{$product->insertComboProduct($duplicate,$valid,1);}catch(RuntimeException $e){$rejected=true;}
+check($rejected && !$product->checkCodeExists('CI-DB-DUP'),'duplicate composition rolls back');
+check($product->saveComboItems($combo,[['product_id'=>1,'quantity'=>2],['product_id'=>2,'quantity'=>1]]),'combo component replacement');
+check((float)scalar("SELECT cost_price FROM products WHERE id=$combo")===round(2*(float)scalar('SELECT cost_price FROM products WHERE id=1')+(float)scalar('SELECT cost_price FROM products WHERE id=2')),'combo cost recomputed');
+check($product->deleteProduct($combo) && !$product->checkCodeExists('CI-DB-COMBO'),'unused combo removed');

@@ -352,7 +352,7 @@ class ProductModel {
         try {
             $this->db->beginTransaction();
             $this->db->prepare("DELETE FROM product_recipes WHERE product_id = :id")->execute([':id' => $pid]);
-            $this->db->prepare("DELETE FROM product_combo_items WHERE combo_product_id = :id OR child_product_id = :id")->execute([':id' => $pid]);
+            $this->db->prepare("DELETE FROM product_combo_items WHERE combo_product_id = :combo_id OR child_product_id = :child_id")->execute([':combo_id' => $pid, ':child_id' => $pid]);
             $this->db->prepare("DELETE FROM branch_product_status WHERE product_id = :id")->execute([':id' => $pid]);
             $stmt = $this->db->prepare("DELETE FROM products WHERE id = :id");
             $ok = $stmt->execute([':id' => $pid]);
