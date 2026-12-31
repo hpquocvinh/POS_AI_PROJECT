@@ -740,6 +740,7 @@ async function capture(s) {
             await post(cashier,'/order/closeShift',data,409,false);
             await post(cashier,'/order/openShift',{shift_type:'morning',initial_cash:-1},422,false);
         });
+        await require('./extended_business.cjs').run({admin,cashier,manager,scenario,go,api,post,form,htmlForm,closeModal,waitModalReady,warehouseAction,BASE,PASS});
         await scenario('UI18 AI forecast and trends / unavailable service handled',async()=>{
             await go(admin,'/ai/forecast','.sidebar');
             await api(admin,'/ai/forecastRevenue?horizon=7&history_days=90',{status:503,success:false});

@@ -1,4 +1,5 @@
 """Run HTTP/browser fixtures on a disposable CI MariaDB schema."""
+import atexit
 import os
 from pathlib import Path
 import secrets
@@ -18,7 +19,13 @@ env = {**os.environ, "DB_NAME": "pos_coverage_test", "DB_HOST": "127.0.0.1",
        "DB_USER": "root", "DB_PASS": "", "APP_ENV": "test", "BASE_URL": url,
        "POS_TEST_PASSWORD": secrets.token_urlsafe(32), "POS_BASE_URL": url,
        "POS_COVERAGE_HTTP_DIR": str(out), "AI_API_URL": "http://127.0.0.1:1",
-       "AI_API_KEY": "", "XDEBUG_MODE": "coverage"}
+       "AI_API_KEY": "", "SMTP_USER": "", "SMTP_PASS": "", "XDEBUG_MODE": "coverage"}
+# Ephemeral shift authentication for the disposable server; never overwrite local config.
+fixture_config = root / "web_pos/config/local.php"
+with fixture_config.open("x", encoding="utf-8") as fp:
+    fp.write("<?php return ['SHIFT_PASSWORDS'=>array_fill_keys(['morning','afternoon','night'],getenv('POS_TEST_PASSWORD'))];\n")
+atexit.register(lambda: fixture_config.unlink(missing_ok=True))
+env.pop("SHIFT_PASSWORDS", None)
 subprocess.run(["php", str(root / "tests/coverage/web_seed.php")], env=env, check=True)
 with (out / "web-server.log").open("w", encoding="utf-8") as server_log:
     server = subprocess.Popen(
@@ -40,7 +47,7 @@ with (out / "web-server.log").open("w", encoding="utf-8") as server_log:
         with (out / "browser-tests.txt").open("w", encoding="utf-8") as logfile:
             result = subprocess.run(["node", str(root / "tests/coverage/browser.cjs")],
                                     cwd=root, env=env, stdout=logfile, stderr=subprocess.STDOUT,
-                                    timeout=420)
+                                    timeout=900)
         print((out / "browser-tests.txt").read_text(encoding="utf-8"))
         raise SystemExit(result.returncode)
     finally:

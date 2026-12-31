@@ -70,3 +70,24 @@ $product = new ProductModel();
 check($product->saveProductRecipes(2,[['ingredient_id'=>1,'quantity_required'=>18],['ingredient_id'=>2,'quantity_required'=>25]])['success'],'create BOM');
 check($product->saveProductRecipes(2,[['ingredient_id'=>1,'quantity_required'=>18]])['success'],'remove existing BOM line');
 check((int)scalar('SELECT COUNT(*) FROM product_recipes WHERE product_id=2')===1,'deleted BOM line is absent');
+
+// EX: legacy modifier migration and boundary normalization, no production state mutation.
+check($product->parseModifiersConfig('')===[], 'empty modifiers');
+check($product->parseModifiersConfig('[{"code":"size"}]')[0]['code']==='size', 'JSON legacy-compatible modifiers');
+$legacy=$product->parseModifiersConfig('size, sugar, ice, topping, unknown');
+check(count($legacy)===4 && array_column($legacy,'code')===['size','sugar','ice','topping'], 'legacy size sugar ice topping conversion');
+check($legacy[0]['options'][1]['extra_price']===6000 && count($legacy[1]['options'])===5 && count($legacy[2]['options'])===4 && $legacy[3]['type']==='multi','legacy modifier defaults');
+foreach (['', 'invalid', '[]', '[{"name":""}]', '[{"name":"empty","options":[]}]'] as $raw) check($product->sanitizeModifiersJson($raw)==='', 'invalid or empty modifier groups rejected');
+$normalized=json_decode($product->sanitizeModifiersJson([
+    ['name'=>' ', 'options'=>[['label'=>'ignored']]],
+    ['name'=>' Size ', 'type'=>'BAD','min_select'=>9,'max_select'=>12,'options'=>[
+        ['label'=>'  M ','extra_price'=>-10,'max_qty'=>99,'ingredients'=>[['ingredient_id'=>0,'quantity'=>10],['ingredient_id'=>1,'quantity'=>-2],['ingredient_id'=>1,'quantity'=>2.5]]],
+        ['label'=>' ']]],
+    ['name'=>'Topping','code'=>'extra','type'=>'stepper','min_select'=>-3,'max_select'=>2,'options'=>[['label'=>'Pearl','extra_price'=>5000,'max_qty'=>0]]],
+    ['name'=>'Extras','type'=>'multi','min_select'=>2,'max_select'=>1,'options'=>[['label'=>'A'],['label'=>'B']]]
+]),true);
+check(count($normalized)===3 && $normalized[0]['code']==='group_2' && $normalized[0]['name']==='Size', 'blank groups discarded and labels normalized');
+check($normalized[0]['type']==='single' && $normalized[0]['min_select']===1 && $normalized[0]['max_select']===1, 'single-select bounds and invalid type');
+check(count($normalized[0]['options'])===1 && $normalized[0]['options'][0]['extra_price']===0 && $normalized[0]['options'][0]['max_qty']===1, 'invalid options and negative price normalized');
+check(count($normalized[0]['options'][0]['ingredients'])===1 && $normalized[0]['options'][0]['ingredients'][0]['quantity']===2.5, 'invalid BOM modifier components discarded');
+check($normalized[1]['min_select']===0 && $normalized[1]['options'][0]['max_qty']===1 && $normalized[2]['max_select']===2, 'stepper and multi-select boundary normalization');
